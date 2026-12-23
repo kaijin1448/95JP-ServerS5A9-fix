@@ -1,0 +1,35 @@
+{
+  "ListenHost": "127.0.0.1",
+  "ListenPort": 27129,
+  "BackendHost": "127.0.0.2",
+  "BackendPort": 10050,
+  "LogPath": ".\\Logs\\channel-50.jsonl",
+  "EnableTownMirror": true,
+  "EnableNativeCarrier": true,
+  "EnablePeerState": true,
+  "EnablePeerMenu": true,
+  "LauncherAuthentication": {
+    "CertificatePath": ".\\State\\accounts\\server.crt",
+    "PrivateKeyPath": ".\\State\\accounts\\server.key",
+    "SessionUrl": "https://127.0.0.1:19444/launcher/v1/session"
+  },
+  "EnableAuthenticatedRaidRecruitment": true,
+  "EnableRaidLobbyDiagnostics": true,
+  "PublicAreas": [
+    "59/1",
+    "59/2"
+  ],
+  "EnablePartyTransport": true,
+  "EnableUdpProbe": true,
+  "RelayBindHost": "127.0.0.1",
+  "RelayAdvertisedHost": "127.0.0.1",
+  "RelayPortBase": 31200,
+  "RelayPortCount": 192,
+  "ProbeFirstPort": 12323,
+  "ProbeSecondPort": 12324,
+  "AuthenticatedRaidCombat": {
+    "HostStackConfigPath": ".\\State\\stack.json",
+    "PvfDirectory": ".\\ServerCN100\\Data\\Pvf",
+    "OzmaAuctionFeeBasisPoints": null
+  }
+}

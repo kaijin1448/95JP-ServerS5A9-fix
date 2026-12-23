@@ -1,0 +1,21 @@
+{
+  "ListenHost": "127.0.0.1",
+  "ListenPort": 27128,
+  "BackendHost": "127.0.0.2",
+  "BackendPort": 10045,
+  "LogPath": ".\\Logs\\channel-45.jsonl",
+  "EnableTownMirror": true,
+  "EnableNativeCarrier": true,
+  "EnablePeerState": true,
+  "EnablePeerMenu": true,
+  "LauncherAuthentication": {
+    "CertificatePath": ".\\State\\accounts\\server.crt",
+    "PrivateKeyPath": ".\\State\\accounts\\server.key",
+    "SessionUrl": "https://127.0.0.1:19444/launcher/v1/session"
+  },
+  "EnableAuthenticatedRaidRecruitment": true,
+  "EnableRaidLobbyDiagnostics": true,
+  "PublicAreas": [
+    "57/1"
+  ]
+}
