@@ -1195,7 +1195,8 @@ internal static class ServerRuntime
                 new Game.Chat.NamedWhisperService(online, repository), guildContribution,
                 new SelfCharacterScoreProjection(new Game.Characters.CharacterInvestmentService(itemResources.Items,
                     itemResources.CharacterInvestmentMetadata, itemResources.CollectBoxes, itemResources.RandomOptions),
-                    new Game.Characters.CombatPowerService(itemResources.Items, itemResources.CharacterInvestmentMetadata, stats)), chatEmoticons,
+                    new Game.Characters.CombatPowerService(itemResources.Items, itemResources.CharacterInvestmentMetadata,
+                        stats, characters, itemResources.CollectBoxes)), chatEmoticons,
                 promotionPage: promotionPage, learning: learning)
 #if DEBUG
                 { DebugDungeonKill = dungeon is DungeonHandler killHandler ? killHandler.DebugKillAsync : null }
