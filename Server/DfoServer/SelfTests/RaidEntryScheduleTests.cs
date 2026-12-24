@@ -30,6 +30,7 @@ internal static class RaidEntryScheduleTests
             store.IsOpen(raid, At(day, 0, 0)) && store.IsOpen(raid, At(day, 23, 59)))),
             "新目录默认全部已支持团本七天全天开放");
         store.Replace("""{"luke":[{"weekday":2,"start":"18:00","end":"22:00"}],"hyperspace":[],"prey":[{"weekday":6,"start":"12:00","end":"24:00"}]}""");
+        That(!File.Exists(Path.Combine(directory, "gm-raid-windows.json.tmp")), "原子写替换后不留临时文件");
         var again = new RaidEntryStore(directory);
         That(again.IsOpen("luke", At(DayOfWeek.Tuesday, 18, 0)) && !again.IsOpen("luke", At(DayOfWeek.Tuesday, 22, 0)), "重新打开后卢克时段仍在");
         That(!again.IsOpen("hyperspace", At(DayOfWeek.Tuesday, 19, 0)) && again.IsOpen("prey", At(DayOfWeek.Saturday, 12, 0)) && !again.IsOpen("prey", At(DayOfWeek.Saturday, 0, 0)),

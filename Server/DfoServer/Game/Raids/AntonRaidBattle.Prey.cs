@@ -144,8 +144,8 @@ internal sealed partial class AntonRaidBattle
                             break;
                         case "[reserve spawn]":
                             int tower = action.DungeonId!.Value;
-                            string prefix = tower == PreyHeader("[single magic tower 1]") ? "4993" : "4994";
-                            int position = Enumerable.Range(1, 16).FirstOrDefault(slot => state.Symbols[$"[area_{slot}]"] == tower);
+                            string prefix = PreyGuideTowerSymbolPrefix(tower);
+                            int position = FindPreyGuideSpawnSlot(state);
                             Write($"[{prefix} magic tower spawn position]", position == 0 ? 0 : position + 300);
                             Write($"[{prefix} magic tower spawn time]", checked((int)lukeClock.GetUtcNow().ToUnixTimeSeconds() + action.RawIntegers[1]));
                             break;
@@ -276,10 +276,18 @@ internal sealed partial class AntonRaidBattle
                 ? (view.PreyNoticeEvent, view.PreyNoticeArea, view.PreyNoticeValue) : null;
     }
 
+    string PreyGuideTowerSymbolPrefix(int tower) => tower == PreyHeader("[single magic tower 1]") ? "4993" : "4994";
+
+    static int FindPreyGuideSpawnSlot(AntonRaidBattleView state) =>
+        Enumerable.Range(1, 16).FirstOrDefault(slot => state.Symbols[$"[area_{slot}]"] == 0);
+
     AntonRaidBattleView SpawnPreyDefence(AntonRaidBattleView state, int tower)
     {
         if (state.Phase != 0 || state.Dungeons.GetValueOrDefault(tower) != RaidDungeonState.Open) return state;
-        int slot = Enumerable.Range(1, 16).FirstOrDefault(value => state.Symbols[$"[area_{value}]"] == 0);
+        string prefix = PreyGuideTowerSymbolPrefix(tower);
+        int slot = state.Symbols[$"[{prefix} magic tower spawn position]"] - 300;
+        if (slot is < 1 or > 16 || state.Symbols[$"[area_{slot}]"] != 0)
+            slot = FindPreyGuideSpawnSlot(state);
         if (slot == 0) return state;
         var candidates = script.Phases[0].Dungeons.Where(row => PreyDungeonType(row) == 5).ToArray();
         int Weight(RaidDungeon row) => row.Declarations.Single(field => field.Tag == "[rate]").Values.Single().Number;

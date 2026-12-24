@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 
 namespace DfoServer.Game.Raids;
@@ -32,8 +33,20 @@ internal sealed class RaidEntryStore
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             string temp = path + ".tmp";
-            File.WriteAllText(temp, Serialize(next));
-            File.Move(temp, path, true);
+            byte[] payload = Encoding.UTF8.GetBytes(Serialize(next));
+            try
+            {
+                using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
+                {
+                    stream.Write(payload, 0, payload.Length);
+                    stream.Flush(flushToDisk: true);
+                }
+                DfoServer.Game.Settings.AtomicFileReplace.Move(temp, path);
+            }
+            finally
+            {
+                if (File.Exists(temp)) File.Delete(temp);
+            }
             tables = next;
         }
     }
