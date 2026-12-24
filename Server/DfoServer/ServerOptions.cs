@@ -72,8 +72,6 @@ internal sealed record ServerOptions
     public int PartyRelayRebindTimeoutSeconds { get; init; } = 60;
     // 中转对外宣称的服务器IPv4；未配置时沿用AdvertisedAddress，connection模式用每条连接的本地地址。
     public string? PublicAddress { get; init; }
-    // 本服模拟装备奖励独立开关；活动与此开关同时开启才装配。
-    public bool EpicRoad2019SimulatedDropsEnabled { get; init; }
     // 普通副本加载后只读独立宿主资格探测；默认 Off，不改变入场、权威或结算。
     public bool EnableHostedDungeonEligibility { get; init; }
     public string? HostedDungeonEligibilityHost { get; init; }
@@ -142,12 +140,6 @@ internal sealed record ServerOptions
                         _ => throw new InvalidDataException(name + " 必须为 Off 或 On")
                     } },
                     "--epic-road-2019" => value with { EpicRoad2019Enabled = argument switch
-                    {
-                        "Off" => false,
-                        "On" => true,
-                        _ => throw new InvalidDataException(name + " 必须为 Off 或 On")
-                    } },
-                    "--epic-road-2019-simulated-drops" => value with { EpicRoad2019SimulatedDropsEnabled = argument switch
                     {
                         "Off" => false,
                         "On" => true,

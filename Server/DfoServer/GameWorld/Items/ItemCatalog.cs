@@ -81,7 +81,7 @@ internal sealed partial class ItemCatalog
     readonly Lazy<ImmutableArray<CosmoPassCost>> cosmoPasses;
     readonly Lazy<ImmutableArray<LegendHellPassCost>> legendHellPasses;
     readonly Lazy<ImmutableArray<OrdinaryHellPassCost>> ordinaryHellPasses;
-    readonly Lazy<ImmutableArray<TayberrsPassCost>> tayberrsPasses;
+    readonly Lazy<ImmutableArray<DungeonFreePassCost>> dungeonFreePasses;
     readonly Lazy<RuneSystemFile> runeSystem;
     readonly Lazy<TalismanRefineCost> talismanRefineCost;
     readonly Lazy<TalismanCompoundCost> talismanCompoundCost;
@@ -113,7 +113,7 @@ internal sealed partial class ItemCatalog
         cosmoPasses = new(() => CosmoPassCost.Load(archive));
         legendHellPasses = new(() => LegendHellPassCost.Load(archive));
         ordinaryHellPasses = new(() => OrdinaryHellPassCost.Load(archive));
-        tayberrsPasses = new(() => TayberrsPassCost.Load(archive));
+        dungeonFreePasses = new(() => DungeonFreePassCost.Load(archive));
         runeSystem = new(() => RuneSystemFile.Parse(
             archive.ReadTokens("etc/runesystem.etc"), archive.ResolveString));
         talismanRefineCost = new(() => TalismanRefineCost.Parse(runeSystem.Value));
@@ -399,8 +399,7 @@ internal sealed partial class ItemCatalog
         .Where(row => stackable.ContainsKey(row.ItemId) && Get(row.ItemId).Kind == ItemKind.Material).ToImmutableArray();
     public ImmutableArray<OrdinaryHellPassCost> OrdinaryHellPasses() => ordinaryHellPasses.Value
         .Where(row => stackable.ContainsKey(row.ItemId) && Get(row.ItemId).Kind is ItemKind.Material or ItemKind.Quest).ToImmutableArray();
-    // 泰波尔斯免费通行证：按 freepassitem 声明的世界地图读取，券号/数量不在代码里写死。
-    public ImmutableArray<TayberrsPassCost> TayberrsPasses() => tayberrsPasses.Value
+    public ImmutableArray<DungeonFreePassCost> DungeonFreePasses() => dungeonFreePasses.Value
         .Where(row => stackable.ContainsKey(row.ItemId) && Get(row.ItemId).Kind is ItemKind.Material or ItemKind.Quest).ToImmutableArray();
 
     public IReadOnlyList<(int ItemId, int Count)>? NeededMaterials(int id)

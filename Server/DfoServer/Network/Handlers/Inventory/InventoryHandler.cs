@@ -35,12 +35,20 @@ internal sealed partial class InventoryHandler(InventoryService inventory, Inven
         if (knightShields is not null && InventoryKnightShieldService.Recognizes(request))
             return await MoveShieldAsync(context, request);
         if (trade is not null && await trade.TryMoveAsync(context, packet)) return CommandResult.Handled;
+        var noticeTarget = context.Owner.Execute(() => (Character: context.Session.Selected?.Id, Epoch: context.Session.SelectionEpoch));
         var result = context.Session.MoveInventory(request, inventory);
         var outcome = !result.Accepted ? "move_item_rejected"
             : result.Plan?.Reason == InventoryMoveService.LoginWearRestatementReason ? "move_item_restatement_absorbed"
             : "move_item_committed";
         await context.Reply(CmdPacketType.MOVE_ITEMSPACE, InventoryPackets.Move(request, result), outcome,
             result.Receipt is { } receipt ? () => context.Session.CanPublishInventory(receipt) : null);
+        if (result.RejectReason == Game.Creatures.CreatureResourceSafety.UnavailableReason)
+        {
+            await context.Notify(NotiPacketType.SERVER_NOTICE_MESSAGE,
+                Builders.ServerNoticePackets.Information(Game.Creatures.CreatureResourceSafety.UnavailableMessage),
+                "creature_resource_unavailable", () => context.Owner.Execute(() => context.Session.Ready &&
+                    context.Session.Selected?.Id == noticeTarget.Character && context.Session.SelectionEpoch == noticeTarget.Epoch));
+        }
         // ACK19已转移普通穿戴槽；宠物26–29仍保留专属槽位同步。
         var acknowledgedSlots = result.Plan?.ChangedSlots
             .Where(slot => slot.List == InventoryListType.Equipment && slot.Index is not (>= 26 and <= 29)).ToHashSet();

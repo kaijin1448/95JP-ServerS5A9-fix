@@ -30,24 +30,18 @@ internal static class EpicRoadAdmissionAtomicTests
         EpicRoadAdmissionSessionTests.RunResourcesCore(pvf, resources, syntheticRoute: true);
 }
 
-internal static class EpicRoad2019SimulatedSessionTests
-{
-    public static void RunResources(PvfArchive pvf, ItemResources resources) =>
-        EpicRoadAdmissionSessionTests.RunResourcesCore(pvf, resources, syntheticRoute: false, simulatedDrops: true);
-}
-
 internal static class EpicRoad2019NativeTownSessionTests
 {
     public static void RunResources(PvfArchive pvf, ItemResources resources) =>
         EpicRoadAdmissionSessionTests.RunResourcesCore(pvf, resources, syntheticRoute: false,
-            simulatedDrops: true, nativeTown: true);
+            nativeTown: true);
 }
 
 internal static class EpicRoad2019ClosedRunSessionTests
 {
     public static void RunResources(PvfArchive pvf, ItemResources resources) =>
         EpicRoadAdmissionSessionTests.RunResourcesCore(pvf, resources, syntheticRoute: false,
-            simulatedDrops: true, nativeTown: true, closeBeforeBoss: true);
+            nativeTown: true, closeBeforeBoss: true);
 }
 
 // 完整Session入场回归；合成城镇仅承载选图，不代表已恢复活动原入口。
@@ -57,7 +51,7 @@ internal static class EpicRoadAdmissionSessionTests
         RunResourcesCore(pvf, itemResources, syntheticRoute: false);
 
     internal static void RunResourcesCore(PvfArchive pvf, ItemResources itemResources, bool syntheticRoute,
-        bool simulatedDrops = false, bool nativeTown = false, bool closeBeforeBoss = false)
+        bool nativeTown = false, bool closeBeforeBoss = false)
     {
         int checks = Count;
         byte requestDifficulty = syntheticRoute ? (byte)0 : (byte)2;
@@ -74,18 +68,13 @@ internal static class EpicRoadAdmissionSessionTests
             : new QuestCatalog(new());
         var incounts = DungeonIncountCatalog.Load(pvf);
         var freeRow = incounts.FindAccount(400000097)!;
-        var monsterDrops = simulatedDrops ? Testing.SelfTestCatalogs.MonsterDrops(pvf) : null;
-        var dropPolicy = simulatedDrops ? new DungeonResourceDropPolicy(Testing.SelfTestCatalogs.DropRules(pvf),
-            itemResources.DungeonDropItems, monsterDrops!.Get, itemResources.Items.Get,
-            epicRoadSimulated: new EpicRoad2019SimulatedDropPolicy(
-                DungeonHellEpicCatalog.Load(pvf).Pool(54, 2, itemResources.Items.Get), true)) : null;
         That(freeRow.Limit == 10 && incounts.ResetInfo[freeRow.ResetType] == -1 &&
             incounts.FindAccount(400000098) is null,
             "Session回归使用免费图真实账号每日10次，收费图不虚构账号上限");
         foreach (bool expires in new[] { false, true })
         foreach (int dungeon in syntheticRoute ? new[] { 400000097 } : new[] { 400000097, 400000098 })
             Verify(dungeon, expires);
-        Console.WriteLine($"PASS {Count - checks} 星河Session准入晚期关闭、到期与次数费用原子性断言；syntheticRoute={syntheticRoute}; simulatedDrops={simulatedDrops}; nativeTown={nativeTown}");
+        Console.WriteLine($"PASS {Count - checks} 星河Session准入晚期关闭、到期与次数费用原子性断言；syntheticRoute={syntheticRoute}; nativeTown={nativeTown}");
 
         void Verify(int dungeon, bool expires)
         {
@@ -230,9 +219,7 @@ internal static class EpicRoadAdmissionSessionTests
                 wrapper.BeforeDungeonEntryCommit = null;
                 events.Override(ServerEventService.EpicRoadId, true);
                 var entered = session.EnterFormalDungeon((uint)dungeon, 0, requestDifficulty, catalog, rooms,
-                    drops: monsterDrops, items: simulatedDrops ? itemResources.Items : null,
-                    pieces: itemResources.EpicPieces, draw: _ => 0,
-                    prepareDrops: dropPolicy is null ? null : entry => dropPolicy.PrepareEntry(entry));
+                    pieces: itemResources.EpicPieces, draw: _ => 0);
                 That(entered is not null && session.Selected!.DungeonState!.LastAttempt == before.DungeonState!.LastAttempt + 1,
                     "晚期拒绝后可正常重试，实际实例尝试号只预留一次");
                 int ticketCount = session.Selected!.Inventory.Items.Where(item => item.Core.ItemId == 490013728).Sum(item => item.Core.Count);
@@ -257,7 +244,6 @@ internal static class EpicRoadAdmissionSessionTests
                 That(session.FormalDungeonResultFocus() is null && session.OpenFormalDungeonOtherSelection() is null,
                     "尚未清图的活动实例不能借结果菜单提前选图");
                 int expectedFreeUsed = beforeUsed + (dungeon == 400000097 ? 1 : 0);
-                InventoryItem? savedActivityGear = null;
                 if (!syntheticRoute && dungeon == 400000097)
                 {
                     That(loaded!.Monsters.Monsters.Any(monster => monster.IsBlocking) && session.MoveFormalDungeon(1, 0) is null &&
@@ -330,46 +316,16 @@ internal static class EpicRoadAdmissionSessionTests
                             (ulong)lastDeath.GainedExperience + lastDeath.ProficiencyGained > 0,
                             "末房怪物和领主击杀正经验实际到账，保留无普通结算合同");
                         current = lastDeath.Receipt!;
-                        if (simulatedDrops && monster.IsBoss)
-                        {
-                            var equipment = lastDeath.Drops.Where(row => !row.IsGold &&
-                                itemResources.Items.Get(row.Core.ItemId) is { Kind: DfoServer.GameWorld.Items.ItemKind.Equipment,
-                                    Rarity: 4, MinimumLevel: 95 }).ToArray();
-                            if (closeBeforeBoss)
-                                That(equipment.Length == 0, "活动关闭后在场领主不再生成新的模拟装备");
-                            else
-                            {
-                            That(equipment is [var gear] && gear.ResourceIdentity.Contains(EpicRoad2019SimulatedDropPolicy.Rule) &&
-                                gear.Core.Count == 1 && gear.Core.DisjointForbidden,
-                                "合法末房领主经原死亡冻结生成一件禁止分解的模拟95史诗");
-                            if (nativeTown) events.Override(ServerEventService.EpicRoadId, false);
-                            var saved = repository.LoadCharacter(owner, before.Slot);
-                            That(session.ObserveFormalDungeonDeath(observation, kills, growth).Outcome == DungeonRunOutcome.Duplicate &&
-                                QuestCompletionRepositoryTests.Same(saved!, repository.LoadCharacter(owner, before.Slot)),
-                                "领主死亡重放不增加奖励或改写资产");
-                            uint key = equipment[0].Reservation.GroundKey;
-                            That(session.PickFormalDungeonItem(key, itemResources.Items, itemResources.EpicPieces,
-                                itemResources.GoldLimits).Outcome == DungeonRunOutcome.Accepted,
-                                "模拟装备沿原拾取事务成功入包");
-                            That(session.PickFormalDungeonItem(key, itemResources.Items, itemResources.EpicPieces,
-                                itemResources.GoldLimits).Outcome == DungeonRunOutcome.Rejected,
-                                "同一地面模拟装备不能重复领取");
-                            var received = repository.LoadCharacter(owner, before.Slot)!;
-                            That(received.Inventory.Items.Count(row => row.Core.ItemId == equipment[0].Core.ItemId &&
-                                row.Core.DisjointForbidden) == 1, "模拟装备完整持久化且保留来源禁分标记");
-                            savedActivityGear = received.Inventory.Items.Single(row => row.Core == equipment[0].Core);
-                            That(savedActivityGear.Uid > 0 && savedActivityGear.Core.DisjointForbidden &&
-                                !savedActivityGear.Core.DestructionSoulForbidden,
-                                "实际拾取的完整核心及持久UID保留，不额外附加毁装灵魂限制");
-                            }
-                        }
+                        // 原生城镇用例在领主死亡时关闭活动，验证再挑战被拒绝。
+                        if (nativeTown && monster.IsBoss && !closeBeforeBoss)
+                            events.Override(ServerEventService.EpicRoadId, false);
                     }
                     That(lastDeath?.ClearFact is not null && session.Phase == SessionPhase.Settlement,
                         "原末房合法清场产生本实例唯一清图事实");
                     That(session.FormalDungeonResultFocus() is null && session.OpenFormalDungeonOtherSelection() is null &&
                         !session.CanUseSettlementNpcServices() && !session.CanRetryEpicRoadDungeon(current),
                         "真实清图后尚未发布通关许可时不能提前操作结果菜单、德利拉服务或再挑战资格");
-                    bool canRetryFree = !closeBeforeBoss && !(simulatedDrops && nativeTown);
+                    bool canRetryFree = !closeBeforeBoss && !nativeTown;
                     if (expires)
                     {
                         var enabled = session.EnableFormalDungeonSettlement();
@@ -410,8 +366,8 @@ internal static class EpicRoadAdmissionSessionTests
                         if (canRetryFree)
                         {
                             wrapper.BeforeDungeonEntryCommit = _ => events.Override(ServerEventService.EpicRoadId, false);
-                            That(session.RetryFormalDungeon(focus!, catalog, rooms, drops: monsterDrops,
-                                    items: simulatedDrops ? itemResources.Items : null) is null &&
+                            That(session.RetryFormalDungeon(focus!, catalog, rooms, drops: null,
+                                    items: null) is null &&
                                 session.LastFormalDungeonRejection == "epic-road-event-closed" &&
                                 QuestCompletionRepositoryTests.Same(paid, repository.LoadCharacter(owner, paid.Slot)) &&
                                 repository.LoadAccountDungeonIncount(owner, 400000097, period) == beforeUsed + 1 &&
@@ -419,8 +375,8 @@ internal static class EpicRoadAdmissionSessionTests
                                 "普通星河裂缝再挑战在事务前遇活动关闭时原子拒绝，保留原结算实例与账号次数");
                             wrapper.BeforeDungeonEntryCommit = null;
                             events.Override(ServerEventService.EpicRoadId, true);
-                            var retriedFree = session.RetryFormalDungeon(focus!, catalog, rooms, drops: monsterDrops,
-                                items: simulatedDrops ? itemResources.Items : null);
+                            var retriedFree = session.RetryFormalDungeon(focus!, catalog, rooms, drops: null,
+                                items: null);
                             expectedFreeUsed = beforeUsed + 2;
                             That(retriedFree is not null &&
                                 session.Selected!.DungeonState!.LastAttempt == paid.DungeonState!.LastAttempt + 1 &&
@@ -431,8 +387,8 @@ internal static class EpicRoadAdmissionSessionTests
                         }
                         else
                         {
-                            That(session.RetryFormalDungeon(focus!, catalog, rooms, drops: monsterDrops,
-                                    items: simulatedDrops ? itemResources.Items : null) is null &&
+                            That(session.RetryFormalDungeon(focus!, catalog, rooms, drops: null,
+                                    items: null) is null &&
                                 session.LastFormalDungeonRejection == "epic-road-event-closed" &&
                                 session.FormalDungeonResultFocus()?.Snapshot.Identity == focus!.Snapshot.Identity,
                                 "活动已关闭时普通星河裂缝拒绝再挑战并保留原结算实例");
@@ -461,16 +417,7 @@ internal static class EpicRoadAdmissionSessionTests
                         {
                             var death = session.ObserveFormalDungeonDeath(FormalDungeonSessionTests.Observation(room2, monster), kills, growth);
                             room2 = death.Receipt!;
-                            if (simulatedDrops && monster.IsBoss)
-                            {
-                                var equipment = death.Drops.Where(row => !row.IsGold &&
-                                    itemResources.Items.Get(row.Core.ItemId) is { Kind: DfoServer.GameWorld.Items.ItemKind.Equipment,
-                                        Rarity: 4, MinimumLevel: 95 }).ToArray();
-                                That(applyRunClose && closeBeforeBoss ? equipment.Length == 0 :
-                                    equipment is [{ Core.DisjointForbidden: true }],
-                                    "超星河真实死亡产物保留来源禁分，活动关闭则不追加模拟装备");
-                            }
-                            if (applyRunClose && simulatedDrops && nativeTown && monster.IsBoss && !closeBeforeBoss)
+                            if (applyRunClose && nativeTown && monster.IsBoss && !closeBeforeBoss)
                                 events.Override(ServerEventService.EpicRoadId, false);
                         }
                         return room2;
@@ -479,7 +426,7 @@ internal static class EpicRoadAdmissionSessionTests
                     That(session.Phase == SessionPhase.Settlement && !session.CanUseSettlementNpcServices() &&
                         !session.CanRetryEpicRoadDungeon(clearedPaid),
                         "超星河裂缝清图后尚未发布通关许可时不提前开放德利拉服务或再挑战资格");
-                    bool canRetryPaid = !closeBeforeBoss && !(simulatedDrops && nativeTown);
+                    bool canRetryPaid = !closeBeforeBoss && !nativeTown;
                     var frames = PublishSettlementEnable(owner, session);
                     That(frames.Select(row => row.Opcode).SequenceEqual(new ushort[] { 115, 31, 261 }) &&
                         frames[^1].Body.SequenceEqual(DungeonSettlementPackets.RetryEligibility(canRetryPaid)),
@@ -493,8 +440,8 @@ internal static class EpicRoadAdmissionSessionTests
                     if (canRetryPaid)
                     {
                         wrapper.BeforeDungeonEntryCommit = _ => events.Override(ServerEventService.EpicRoadId, false);
-                        That(session.RetryFormalDungeon(paidFocus!, catalog, rooms, drops: monsterDrops,
-                                items: simulatedDrops ? itemResources.Items : null) is null &&
+                        That(session.RetryFormalDungeon(paidFocus!, catalog, rooms, drops: null,
+                                items: null) is null &&
                             session.LastFormalDungeonRejection == "epic-road-event-closed" &&
                             QuestCompletionRepositoryTests.Same(paid!, repository.LoadCharacter(owner, paid!.Slot)) &&
                             session.FormalDungeonResultFocus()?.Snapshot.Identity == paidFocus!.Snapshot.Identity &&
@@ -502,8 +449,8 @@ internal static class EpicRoadAdmissionSessionTests
                             "超星河裂缝再挑战遇晚期活动关闭时回滚门票与疲劳，保留原结算实例及德利拉服务");
                         wrapper.BeforeDungeonEntryCommit = null;
                         events.Override(ServerEventService.EpicRoadId, true);
-                        var retriedPaid = session.RetryFormalDungeon(paidFocus!, catalog, rooms, drops: monsterDrops,
-                            items: simulatedDrops ? itemResources.Items : null);
+                        var retriedPaid = session.RetryFormalDungeon(paidFocus!, catalog, rooms, drops: null,
+                            items: null);
                         ticketCount = session.Selected!.Inventory.Items.Where(item => item.Core.ItemId == 490013728).Sum(item => item.Core.Count);
                         That(retriedPaid is not null && ticketCount == 0 &&
                             session.Selected.Fatigue!.Used == paid.Fatigue!.Used + diagnosticEntry.StartFatigue &&
@@ -517,8 +464,8 @@ internal static class EpicRoadAdmissionSessionTests
                             session.CanUseSettlementNpcServices() && !session.CanRetryEpicRoadDungeon(secondCleared),
                             "第二把超星河裂缝耗尽花瓣后通关仍开放德利拉服务，但261同步禁用F10再挑战");
                         paid = session.Selected;
-                        var retryExhausted = session.RetryFormalDungeon(session.FormalDungeonResultFocus()!, catalog, rooms, drops: monsterDrops,
-                            items: simulatedDrops ? itemResources.Items : null);
+                        var retryExhausted = session.RetryFormalDungeon(session.FormalDungeonResultFocus()!, catalog, rooms, drops: null,
+                            items: null);
                         That(retryExhausted is null &&
                             session.LastFormalDungeonRejection is "channel-town-required-item:490013728" or "dungeon-required-item:490013728" or "entry-item-required:490013728" &&
                             QuestCompletionRepositoryTests.Same(paid!, repository.LoadCharacter(owner, paid!.Slot)) &&
@@ -527,8 +474,8 @@ internal static class EpicRoadAdmissionSessionTests
                     }
                     else
                     {
-                        That(session.RetryFormalDungeon(paidFocus!, catalog, rooms, drops: monsterDrops,
-                                items: simulatedDrops ? itemResources.Items : null) is null &&
+                        That(session.RetryFormalDungeon(paidFocus!, catalog, rooms, drops: null,
+                                items: null) is null &&
                             session.LastFormalDungeonRejection == "epic-road-event-closed" &&
                             session.CanUseSettlementNpcServices(),
                             "活动关闭后超星河裂缝拒绝再挑战但保留当前通关实例的德利拉服务");
@@ -550,20 +497,6 @@ internal static class EpicRoadAdmissionSessionTests
                     returnedCharacter.Inventory.Items.Where(item => item.Core.ItemId == 490013728).Sum(item => item.Core.Count) == ticketCount &&
                     repository.LoadAccountDungeonIncount(owner, 400000097, period) == expectedFreeUsed,
                     "活动放弃或通关菜单返回不加虚弱、不退款或重复扣费，并释放原实例");
-                if (savedActivityGear is { } savedGear)
-                {
-                    var beforeDisjoint = repository.LoadCharacter(owner, before.Slot)!;
-                    That(session.Selected!.Inventory.Find(savedGear.Position) == savedGear &&
-                        beforeDisjoint.Inventory.Find(savedGear.Position) == savedGear,
-                        "回城后会话与独立数据库保留同一实际掉落装备及完整UID/核心");
-                    var disjoint = new InventoryDisjointService(itemResources.Items, itemResources.Disjoint,
-                        itemResources.GoldLimits, itemResources.EpicPieces, clock: clock);
-                    var denied = session.DisjointEquipment(new(savedGear.Position, -1, 0), disjoint, out var deniedReceipt);
-                    That(!denied.Accepted && denied.Error == 19 && denied.Plan is null && deniedReceipt is null &&
-                        QuestCompletionRepositoryTests.Same(beforeDisjoint, session.Selected!) &&
-                        QuestCompletionRepositoryTests.Same(beforeDisjoint, repository.LoadCharacter(owner, before.Slot)),
-                        "实际掉落拾取保存后经城镇Session拒绝分解，完整装备、钱包及revision零变化");
-                }
                 passed = true;
             }
             finally

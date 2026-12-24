@@ -211,6 +211,7 @@ internal sealed partial class GameSession(ICharacterRepository repository, TownC
 
     // 本次选角是否按原生换频道快照恢复城镇（决定入城包序）；由 SelectCharacter 设置。
     public bool TownSnapshotResumed { get; private set; }
+    public bool CreatureRecoveredOnSelection { get; private set; }
 
     public void Select(ushort slot, GoldLimitCatalog? goldLimits = null, bool resumeTown = false)
     {
@@ -255,6 +256,11 @@ internal sealed partial class GameSession(ICharacterRepository repository, TownC
             }
             if (character.IsPvpPrivate && ChannelEntry?.Type is not (8 or 24))
                 throw new InvalidDataException("专用决斗角色只允许进入已实现的决斗频道");
+            // 先完成安全卸宠，再执行日重置等独立登录事务；满包或失败不提前改每日状态。
+            var creatureRecovery = Game.Creatures.CreatureResourceSafety.Recover(character);
+            if (!creatureRecovery.Accepted) throw new Game.Creatures.CreatureResourceCapacityException();
+            bool recoverCreature = creatureRecovery.Plan is { Changed: true };
+            character = Game.Inventory.Services.InventoryService.Commit(repository, owner, character, creatureRecovery);
             var fatigueNow = (timeProvider ?? TimeProvider.System).GetUtcNow();
             character = repository.ResetDailyFatigue(owner, character,
                 FatigueDailyReset.Day(fatigueNow, (timeProvider ?? TimeProvider.System).LocalTimeZone), fatigueNow);
@@ -301,6 +307,7 @@ internal sealed partial class GameSession(ICharacterRepository repository, TownC
                 channelHistory?.Record(owner.Account, ChannelEntry.Type);
             character = ReconcileSkillSwitchInventory(character);
             Selected = character;
+            CreatureRecoveredOnSelection = recoverCreature;
             completed = quests;
             Ready = false;
             SetState(SessionPhase.Unselected);

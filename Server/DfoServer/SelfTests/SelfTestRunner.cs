@@ -163,6 +163,7 @@ internal static class SelfTestRunner
         DailyBoosterProjectionTests.RunCore();
         DailyBoosterUsageTests.RunCore();
         CreatureSystemTests.RunCore();
+        CreatureResourceSafetyTests.RunCore();
         CreatureNameRecoveryTests.RunCore();
         CreatureChangeTests.RunCore();
         CreatureGroupTests.RunCore();
@@ -513,7 +514,7 @@ internal static class SelfTestRunner
         DungeonDropGenerationPlanTests.RunCore();
         EquipmentRarityBonusTests.RunCore();
         EpicPieceBonusDropTests.RunCore();
-        EpicRoad2019SimulatedDropTests.RunCore();
+        EpicRoad2019HiddenBossDropTests.RunCore();
         DungeonDropControlTests.RunCore();
         EquipmentAmplificationDropTests.RunCore();
         GrowthPacketsTests.Run();
@@ -852,6 +853,7 @@ internal static class SelfTestRunner
         DungeonMonsterDropCatalogTests.Run(pvf);
         DungeonDropRuleCatalogTests.RunResources(pvf);
         CarbonCrystalDropTests.RunResources(itemResources.Items);
+        LostLandCrystalDropTests.RunResources(itemResources.Items);
         DungeonItemDropCatalogTests.RunParsedResources(pvf);
         DungeonItemDropCatalogTests.RunSnapshotResources(pvf, itemResources.Items);
         DungeonItemDropCatalogTests.RunResources(itemResources.DungeonDropItems);
@@ -861,10 +863,9 @@ internal static class SelfTestRunner
         EquipmentRarityBonusTests.RunResources(itemResources.Items);
         EpicPieceBonusDropTests.RunResources(itemResources);
         DungeonExplicitDropPolicyTests.RunResources(global::DfoServer.Testing.SelfTestCatalogs.MonsterDrops(pvf), itemResources.Items);
-        EpicRoad2019SimulatedDropTests.RunResources(pvf, itemResources);
+        EpicRoad2019HiddenBossDropTests.RunResources(pvf, itemResources);
         RaidEpicRewardRateTests.RunResources(pvf, itemResources);
         InventoryEpicRewardRateTests.RunResources(towns, itemResources);
-        EpicRoad2019SimulatedSessionTests.RunResources(pvf, itemResources);
         EpicRoad2019NativeTownSessionTests.RunResources(pvf, itemResources);
         EpicRoad2019ClosedRunSessionTests.RunResources(pvf, itemResources);
         DungeonGrowthRepositoryTests.Run(towns, pvf, characters);

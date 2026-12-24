@@ -148,6 +148,18 @@ internal sealed partial class CharacterHandler(CharacterCatalog characters, Town
             return CommandResult.Handled;
         }
         try { context.Session.SelectFromRosterIndex(selection, goldLimits, resumeTown); }
+        catch (DfoServer.Game.Creatures.CreatureResourceCapacityException)
+        {
+            var rejectedEpoch = context.Session.SelectionEpoch;
+            log.Write("select_failed", new { Connection = context.Id,
+                Reason = DfoServer.Game.Creatures.CreatureResourceSafety.CapacityReason, Channel = context.Channel.Number });
+            await context.Reply(CmdPacketType.SELECT_CHARACTER, [0, 96, 0], "creature_resource_recovery_rejected");
+            await context.Notify(NotiPacketType.SERVER_NOTICE_MESSAGE,
+                ServerNoticePackets.Information(DfoServer.Game.Creatures.CreatureResourceSafety.CapacityMessage),
+                "creature_resource_recovery_capacity", () => context.Owner.Execute(() => context.Session.Selected is null &&
+                    context.Session.SelectionEpoch == rejectedEpoch));
+            return CommandResult.Handled;
+        }
         catch (DfoServer.Game.Raids.RaidAdmissionException error)
         {
             log.Write("select_failed", new { Connection = context.Id, Reason = error.Message, Channel = context.Channel.Number });
@@ -174,6 +186,7 @@ internal sealed partial class CharacterHandler(CharacterCatalog characters, Town
         if (refundedWarSeats > 0)
             log.Write("evildom_war_entry_refunded", new { Connection = context.Id, Character = context.Session.Selected!.Id, Seats = refundedWarSeats });
         var c = context.Session.Selected!;
+        var selectedEpoch = context.Session.SelectionEpoch;
         // SET_UDP_IP_PORT可先于选角到达；在角色身份确定后补记来源，并刷新上次连接留下的地址。
         context.PartyRelay?.Observe(c.Id, context.Peer);
         log.Write("selected", new { Connection = context.Id, Character = c.Id, c.Position, c.Return, c.Revision, ResumeTown = resumeTown, NativeSwitch = nativeSwitch,
@@ -187,6 +200,14 @@ internal sealed partial class CharacterHandler(CharacterCatalog characters, Town
             await context.Notify(NotiPacketType.EXPERT_JOB_INFO, ExpertJobPackets.Info(selected, expertJobs, includeQualifications: true), "expert_job_info");
         context.Session.MarkReady();
         context.HasEnteredWorld = true;
+        if (context.Session.CreatureRecoveredOnSelection)
+        {
+            log.Write("creature_resource_recovered", new { Connection = context.Id, Character = c.Id, Epoch = selectedEpoch });
+            await context.Notify(NotiPacketType.SERVER_NOTICE_MESSAGE,
+                ServerNoticePackets.Information(DfoServer.Game.Creatures.CreatureResourceSafety.RecoveredMessage),
+                "creature_resource_recovered", () => context.Owner.Execute(() => context.Session.Ready &&
+                    context.Session.Selected?.Id == c.Id && context.Session.SelectionEpoch == selectedEpoch));
+        }
         if (strongway2019 is not null) await strongway2019.RecoverRewardsAsync(context);
         if (warRewards is not null)
         {

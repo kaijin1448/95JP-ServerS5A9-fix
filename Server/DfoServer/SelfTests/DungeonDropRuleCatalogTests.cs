@@ -43,6 +43,7 @@ internal static class DungeonDropRuleCatalogTests
         DungeonDropRuleCatalog Parse(IEnumerable<PvfToken> tokens) => DungeonDropRuleCatalog.Parse(tokens.ToArray(), common, Resolve);
         var parsed = Parse(source);
         CarbonCrystalDropTests.RunCore(parsed);
+        LostLandCrystalDropTests.RunCore(parsed);
         var plan = DungeonDropRatePlan.Prepare(parsed, 1, 0, 0, 1);
         That(plan.Thresholds.SequenceEqual(new[] { 986, 60, 250, 17, 15 }) &&
             plan.Hit(0, 985) && !plan.Hit(0, 986) && plan.Hit(4, 14) && !plan.Hit(4, 15),
@@ -323,7 +324,6 @@ internal static class DungeonDropRuleCatalogTests
             "哨兵兼容不能掩盖负数稀有度资源");
         LegacyHellDropTests.RunCore(parsed, entry, fragmentCatalog, fragmentHell);
         RiftEpicDropTests.RunCore(parsed, entry);
-        EpicRoad2019SimulatedDropTests.RunCache(parsed, entry);
         That(levelPlan.Trials.Single().RarityPools[0].Items.Entries.IsEmpty &&
             new DungeonHellRewardPolicy(DungeonHellDropRules.Parse("""
                 [dungeon difficulty drop prob] 90 90 335 875 1000 1400 1000

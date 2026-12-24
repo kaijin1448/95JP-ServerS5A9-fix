@@ -358,7 +358,13 @@ internal sealed partial class GameSession
         {
             if (assaultRetry is not null && assaultRetryRewards is not null)
             {
-                assaultAuthorization = new(expected.Id, assaultRetry, assaultRetryRewards.Pieces,
+                var effectiveRetry = assaultRetry.Cost is not null ? assaultRetry : assaultRetry with
+                {
+                    Cost = DungeonFreePassEntryCost.SelectAssault(assaultRetry.Requirement, expected.Inventory,
+                        assaultRetryRewards.Pieces, (timeProvider ?? TimeProvider.System).GetUtcNow(),
+                        assaultRetryRewards.Items.DungeonFreePasses())
+                };
+                assaultAuthorization = new(expected.Id, effectiveRetry, assaultRetryRewards.Pieces,
                     System.Diagnostics.Stopwatch.GetTimestamp()) { Rewards = assaultRetryRewards, Retry = true };
                 return assaultAuthorization;
             }
@@ -373,7 +379,7 @@ internal sealed partial class GameSession
             if (!assaultDefinition.TryGetDesignatedDifficulty(out byte designated) ||
                 difficulty != designated && difficulty != AssaultModeEntryPolicy.ClientAssaultDifficulty) return RejectFormal("assault-difficulty-mismatch");
             difficulty = designated;
-            if (!AssaultModeEntryPolicy.ConsumptionPlan(expected.Inventory, assault.Selection.Requirement, assault.Pieces,
+            if (!AssaultModeEntryPolicy.ConsumptionPlan(expected.Inventory, assault.Selection.EffectiveCost, assault.Pieces,
                 (timeProvider ?? TimeProvider.System).GetUtcNow()).Accepted) return RejectFormal("assault-consumption-rejected");
         }
         uint optionDungeon = assault?.Selection.Parent ?? selectionDungeon;
@@ -445,16 +451,13 @@ internal sealed partial class GameSession
             ChannelAreaLanding.IsChannelBoundTown(towns, expected.Position.Town);
         // 悲叹/绝望之塔与祭坛的入场券、邀请函由各自准入策略规划，不再按频道城镇 [required item] 先行拒绝。
         bool specialAdmission = strongway is not null || war is not null || tagEntry is not null || imperialEntry is not null || grief is not null || despair is not null || dungeonId is 11006 or 11007;
+        var freePasses = (items ?? SessionItems)?.DungeonFreePasses() ?? default;
         if (channelTown && !specialAdmission &&
-            ChannelTownDungeonRequirement.Check(catalog.Get(checked((int)dungeonId)), expected.Inventory, pieces, (timeProvider ?? TimeProvider.System).GetUtcNow()) is { } missingItem)
+            ChannelTownDungeonRequirement.Check(catalog.Get(checked((int)dungeonId)), expected.Inventory, pieces, (timeProvider ?? TimeProvider.System).GetUtcNow(), freePasses) is { } missingItem)
             return RejectFormal(missingItem);
         // DungeonIncountInfo 次数：任意城镇、非练习的普通入场（含任务与结算再挑战）；新手训练、训练室、职业体验、强袭、深渊派对不计。
         // 悲叹之塔、绝望之塔与血之/究极祭坛已由各自专表（账号日额度、特殊入场账本）计次扣费，这里不再叠加一次。
         DungeonEntryCost? channelCost = null;
-        // 泰波尔斯：PVF freepassitem 声明的通行证只在泰波尔斯副本加载；为空时保持原门票材料逻辑。
-        var tayberrsDefinition = catalog.Get(checked((int)dungeonId));
-        var tayberrsPasses = tayberrsDefinition.IsTayberrs && items is not null
-            ? items.TayberrsPasses() : ImmutableArray<TayberrsPassCost>.Empty;
         if (war is { Charged: false })
         {
             var row = incounts!.Find(war.Catalog.IncountDungeon)!;
@@ -469,7 +472,7 @@ internal sealed partial class GameSession
                 if (!catalog.EkernCycle.CanEnter(dungeonId,cycle.Normal,cycle.Trial))
                     return RejectFormal("ekern-cycle-not-available");
             }
-            channelCost = EntryCost(expected, dungeonId, catalog.Get(checked((int)dungeonId)), pieces, channelTown, out string? costRejection, dimension?.DailyBefore, revisedBeast ? rooms.RevisedBeastEncounter(difficulty).EntryCounts : null, tayberrsPasses);
+            channelCost = EntryCost(expected, dungeonId, catalog.Get(checked((int)dungeonId)), pieces, channelTown, out string? costRejection, dimension?.DailyBefore, revisedBeast ? rooms.RevisedBeastEncounter(difficulty).EntryCounts : null, freePasses);
             if (costRejection is not null) return RejectFormal(costRejection);
         }
         // 实验性（未在95客户端实证；依据参考项目 dungeon_hell_party_entry.go）：深渊派对入场条件 = 所在选图区域 [hell dungeon] 为真
@@ -651,11 +654,13 @@ internal sealed partial class GameSession
         };
         DungeonSpecialEntry? specialEntry = despair?.Entry;
         if (despair is not null) entry = entry! with { EntryItem = despair.Ticket };
-        // 泰波尔斯：持有对应 freepassitem 通行证时优先按券入场；EntryItem 换成券后门票材料原样保留。
-        // 引导(5349)没有「物品 1 1」入场票，Consume 由 EntryCost 直接改为通行证并在此保持。
-        if (!tayberrsPasses.IsDefaultOrEmpty && entry is { EntryItem: not null } &&
-            TayberrsEntryCost.Select(expected.Inventory, tayberrsPasses, pieces, (timeProvider ?? TimeProvider.System).GetUtcNow()) is { } tayberrsEntry)
-            entry = entry with { EntryItem = tayberrsEntry };
+        if (despair is null && entry!.EntryItem is { } plannedEntryItem && pieces is not null &&
+            DungeonFreePassEntryCost.Select(checked((int)dungeonId),
+                new DungeonRequiredItem(plannedEntryItem.ItemId, plannedEntryItem.Count, plannedEntryItem.Third),
+                expected.Inventory, pieces, (timeProvider ?? TimeProvider.System).GetUtcNow(), freePasses) is { } resolvedEntryItem &&
+            (resolvedEntryItem.ItemId != plannedEntryItem.ItemId || resolvedEntryItem.Count != plannedEntryItem.Count ||
+             resolvedEntryItem.Flag != plannedEntryItem.Third))
+            entry = entry with { EntryItem = new(resolvedEntryItem.ItemId, resolvedEntryItem.Count, resolvedEntryItem.Flag) };
         if (dungeonId is 11006 or 11007)
         {
             // 关联支线已由原任务资格与普通路线核验，不把原生请求携带的任务号当成模式冲突。
@@ -1166,7 +1171,7 @@ internal sealed partial class GameSession
             // #233 入场提交才扣强袭材料：授权必须仍是同一份选择，按当前背包重新规划后先提交扣除，再重基入场revision。
             if (assaultAuthorization is not { } authorization || !ReferenceEquals(authorization.Selection, assault) ||
                 authorization.CharacterId != character.Id) return null;
-            var spent = AssaultModeEntryPolicy.ConsumptionPlan(character.Inventory, assault.Requirement, authorization.Pieces, (timeProvider ?? TimeProvider.System).GetUtcNow());
+            var spent = AssaultModeEntryPolicy.ConsumptionPlan(character.Inventory, assault.EffectiveCost, authorization.Pieces, (timeProvider ?? TimeProvider.System).GetUtcNow());
             if (!spent.Accepted || spent.Plan is not { } plan) return null;
             character = repository.CommitInventory(owner, character, plan);
             assaultSlots = plan.ChangedSlots;

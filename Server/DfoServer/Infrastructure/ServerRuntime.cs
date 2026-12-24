@@ -795,15 +795,25 @@ internal static class ServerRuntime
                     new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true })
                     ?? throw new InvalidDataException("DFO_TAYBERRS_DROP_RULES 不能为空对象");
             var tayberrsDrops = new TayberrsDropPolicy(tayberrsDropRules, itemResources.Items.Get);
+            string? configuredLostLandCrystals = Environment.GetEnvironmentVariable("DFO_LOST_LAND_CRYSTAL_RULES");
+            if (configuredLostLandCrystals is null)
+            {
+                string lostLandConfigPath = Path.Combine(options.DataDirectory, "lost-land-crystal-drops.json");
+                if (File.Exists(lostLandConfigPath))
+                    configuredLostLandCrystals = File.ReadAllText(lostLandConfigPath);
+            }
+            var lostLandCrystalRules = Game.Dungeons.LostLandCrystalDropRules.Parse(configuredLostLandCrystals ?? "{}");
+            var lostLandCrystals = new Game.Dungeons.LostLandCrystalDropPolicy(lostLandCrystalRules, itemResources.Items.Get);
             var resourceDrops = new DungeonResourceDropPolicy(dropRules, dropCandidates, drops.Get, itemResources.Items.Get,
                 specialDrops, amplificationDrops, materialDrops, harlemEpics, abyssBonuses,
                 new SleepyHollowMaterialDropPolicy(SleepyHollowRewardCatalog.Load(dungeonCatalog, rooms), itemResources.Items.Get),hopeRewards,dimensionRewards,dropControl.Settings,legacyHell,riftEpics,
                 regional: new PandemoniumRegionalDropPolicy(dungeonCatalog.Get, itemResources.Items.Get, specialDrops),
                 assaultMaterials: new AssaultMaterialDropPolicy(assaultMode, itemResources.Items.Get),
-                epicRoadSimulated: epicRoad2019Enabled
-                    ? new EpicRoad2019SimulatedDropPolicy(dawnEpicPool, options.EpicRoad2019SimulatedDropsEnabled, harlemEpics.Super
+                epicRoadHiddenBoss: epicRoad2019Enabled
+                    ? new EpicRoad2019HiddenBossDropPolicy(harlemEpics.Super
                         ?? throw new InvalidDataException("超星河隐藏领主缺少 area54/list5 超界史诗池")) : null,
-                tayberrs: tayberrsDrops, carbonCrystal: new CarbonCrystalDropPolicy(itemResources.Items.Get));
+                tayberrs: tayberrsDrops, carbonCrystal: new CarbonCrystalDropPolicy(itemResources.Items.Get),
+                lostLandCrystals: lostLandCrystals);
             dropControl.Inspect = new DungeonDropInspection(dungeonCatalog, rooms, resourceDrops, dropControl.Settings).Query;
             passiveDrops = new(dungeonCatalog.Get, itemResources.Items.Get, DungeonDropRuleCatalog.LoadObjects(pvf), dropCandidates, amplificationDrops,
                 dropControl.Settings);
@@ -834,15 +844,16 @@ internal static class ServerRuntime
                 Equipment = itemResources.EpicPieceBonusDrops.Equipment.Count, Stackable = itemResources.EpicPieceBonusDrops.Stackable.Count,
                 itemResources.EpicPieceBonusDrops.MaximumBonus });
             log.Write("dungeon_drop_policy", new { Rule = DungeonResourceDropPolicy.Rule,
-                EpicRoadSimulatedEnabled = epicRoad2019Enabled && options.EpicRoad2019SimulatedDropsEnabled,
-                EpicRoadSimulatedRule = EpicRoad2019SimulatedDropPolicy.Rule,
-                EpicRoadHiddenBossRule = epicRoad2019Enabled ? EpicRoad2019SimulatedDropPolicy.HiddenRule : null,
+                EpicRoadHiddenBossRule = epicRoad2019Enabled ? EpicRoad2019HiddenBossDropPolicy.HiddenRule : null,
                 EquipmentWeights = "current_pvf_creation_rate", Retained = DungeonResourceDropPolicy.RetainedFields,
                 RegionalMaterialRule = PandemoniumRegionalDropPolicy.Rule, RegionalCardSource = DungeonSpecialDropCatalog.CardPath,
                 SleepyHollowMaterialRule = SleepyHollowMaterialDropPolicy.Rule,
                 CarbonCrystalRule = CarbonCrystalDropPolicy.Rule,
                 CarbonCrystalPermille = CarbonCrystalDropPolicy.DefaultPermille,
                 CarbonCrystalCount = CarbonCrystalDropPolicy.DefaultCount,
+                LostLandCrystalRule = Game.Dungeons.LostLandCrystalDropPolicy.Rule,
+                LostLandCrystalRules = lostLandCrystalRules,
+                LostLandCrystalConfigured = configuredLostLandCrystals is not null,
                 FifthProbabilityRows = dropRules.ProbabilityRows.Count(row => row.Values[4] != 0),
                 HellEpicRule = HarlemHellEpicDropPolicy.Rule, HellEpicSource = DungeonHellEpicCatalog.Path,
                 HellEpicArea = HarlemHellEpicDropPolicy.Area, NormalEpicList = HarlemHellEpicDropPolicy.NormalList,

@@ -102,6 +102,9 @@ internal static class InventoryMoveService
             destination = null;
         }
         bool movesCreatureSkin = IsCreatureSkin(sourceSlot) || IsCreatureSkin(destinationSlot);
+        if (Game.Creatures.CreatureResourceSafety.Blocks(destinationSlot, source.Core.ItemId) ||
+            destination is not null && Game.Creatures.CreatureResourceSafety.Blocks(sourceSlot, destination.Core.ItemId))
+            return InventoryResult.Reject(CannotMoveItem) with { RejectReason = Game.Creatures.CreatureResourceSafety.UnavailableReason };
         if (movesCreatureSkin)
         {
             if (!ValidCreatureSkinItem(source) || destination is not null && !ValidCreatureSkinItem(destination))
@@ -308,6 +311,7 @@ internal static class InventoryMoveService
             return false;
         if (position.List != InventoryListType.Equipment)
             return true;
+        if (Game.Creatures.CreatureResourceSafety.Blocks(position, core.ItemId)) return false;
         var template = catalog.Get(core.ItemId);
         if (template.PvpFreeEquipment && !character.IsPvpPrivate) return false;
         if (core.Kind == ItemKind.Talisman)

@@ -461,6 +461,8 @@ internal sealed partial class CharacterRepository
     {
         // GM进度修改不递增revision；库存和规划资格都必须在写事务内重新核对。
         ValidateCurrentInventoryPlan(current, expected, plan);
+        if (Game.Creatures.CreatureResourceSafety.IntroducesUnavailable(plan))
+            throw new Game.Creatures.CreatureResourceUnavailableException();
         if (plan.RequiredEvent is { } requiredEvent &&
             !requiredEvent.Matches(ServerEventRepository.Read(db, transaction, requiredEvent.Schedule.EventId)))
             throw new InventoryEventRejectedException();

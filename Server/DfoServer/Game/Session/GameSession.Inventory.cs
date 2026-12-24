@@ -144,6 +144,8 @@ internal sealed partial class GameSession
 
     InventoryResult CommitInventory(Character character, InventoryResult result, ushort qualificationError = 1)
     {
+        if (result.Accepted && result.Plan is { } safetyPlan && Game.Creatures.CreatureResourceSafety.IntroducesUnavailable(safetyPlan))
+            return InventoryResult.Reject(qualificationError) with { RejectReason = Game.Creatures.CreatureResourceSafety.UnavailableReason };
         // 帝国双Actor资料在入场时冻结；所有库存用例共用提交门禁，涵盖穿脱、修理和耐久报告。
         if (IsImperialArenaCombat && result.Plan?.ChangedSlots.Any(slot => slot.List == InventoryListType.Equipment) == true)
             return InventoryResult.Reject(qualificationError);
@@ -165,6 +167,10 @@ internal sealed partial class GameSession
         catch (InventoryQualificationExpiredException)
         {
             return InventoryResult.Reject(qualificationError) with { RejectReason = "qualification_expired" };
+        }
+        catch (Game.Creatures.CreatureResourceUnavailableException)
+        {
+            return InventoryResult.Reject(qualificationError) with { RejectReason = Game.Creatures.CreatureResourceSafety.UnavailableReason };
         }
         catch (InventoryEventRejectedException)
         {

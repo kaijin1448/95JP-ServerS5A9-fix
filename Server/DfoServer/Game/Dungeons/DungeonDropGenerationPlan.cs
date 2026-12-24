@@ -20,7 +20,7 @@ internal sealed record DungeonDropTrial(int Threshold, DungeonItemDropPool? Item
     bool GrowthContractEligible = false, ImmutableDictionary<int, int>? ItemCounts = null, bool IndividualObjects = false,
     DungeonItemDropPool? EpicReplacementItems = null, DungeonDropCategory Category = DungeonDropCategory.Special,
     ImmutableDictionary<int, int>? ItemStackSizes = null,
-    ImmutableHashSet<int>? DisjointForbiddenRarities = null, bool EpicRoad2019Simulated = false,
+    ImmutableHashSet<int>? DisjointForbiddenRarities = null, bool EpicRoad2019ActivityReward = false,
     DungeonEpicDropAdjustment? EpicAdjustment = null)
 {
     public DungeonRarityBonusGroup RarityBonusGroup { get; init; }
@@ -325,7 +325,7 @@ internal sealed class DungeonDropGenerationPlan
         foreach (var trial in Trials)
         for (int attempt = 0; attempt < trial.Attempts; attempt++)
         {
-            if (!epicRoad2019Available && trial.EpicRoad2019Simulated) continue;
+            if (!epicRoad2019Available && trial.EpicRoad2019ActivityReward) continue;
             // 参考服先计算金币波动，再判定金币概率；即使未命中也保留这一抽样次序。
             int? preparedGold = trial.ReferenceGold ? GoldAmount(trial) : null;
             ItemTemplate? adjustedTemplate = null;

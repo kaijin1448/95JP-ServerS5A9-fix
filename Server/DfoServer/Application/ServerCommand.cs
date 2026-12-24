@@ -64,7 +64,6 @@ internal sealed record ServerCommand(ServerCommandKind Kind, string[] Arguments,
           --public-address <IPv4>    中转对外宣称的服务器地址；未配置时用 --server-ip，connection 模式用连接本地地址
           --promotion-page <Off|On>  自制累计赠礼页面协议，默认 Off；独立于活动购买开关
           --epic-road-2019 <Off|On>  星河裂缝活动入口和准入，默认 Off
-          --epic-road-2019-simulated-drops <Off|On>  本服模拟末房一件95史诗，默认 Off，须同时开启活动
           --town-jump <Off|On>  2019愚人节城镇跳跃（noti 0x06AB），默认 On；进入城镇场景下发 townJump=1，Off 关闭
           --pc-room <Off|On>  网吧特权（通关经验/退图不虚弱），默认 On；Off 等价 pc-room.json {"enabled":false}
           --hosted-dungeon-eligibility <Off|On>  普通副本加载后只读资格探测，默认 Off；不切换战斗权威
@@ -127,7 +126,7 @@ internal sealed record ServerCommand(ServerCommandKind Kind, string[] Arguments,
         var options = new Dictionary<string, string>(StringComparer.Ordinal);
         while (index < args.Length && args[index] is "--server-ip" or "--listen-ip" or
             "--channel-port" or "--game-port" or "--native-port" or "--channel-entry-port-base" or "--gm-port" or "--gm-web-port" or "--gm-token" or "--packet-http-port" or "--session-ttl" or "--log-dir" or "--file-logs" or "--resources-dir" or "--launcher-session" or "--logical-root" or "--display-world-path" or
-            "--dungeon-entry-probe" or "--auction-probe" or "--auction-seed" or "--teleport-potion-gates" or "--adventure-weekly" or "--promotion-page" or "--epic-road-2019" or "--epic-road-2019-simulated-drops" or "--town-jump" or "--pc-room" or "--party-relay" or "--party-relay-base-port" or "--party-relay-pool" or "--party-relay-rebind-timeout" or "--public-address" or "--hosted-dungeon-eligibility" or "--hosted-dungeon-eligibility-host" or "--battle-pass-season" or "--battle-pass-start" or "--recharge-web-port" or "--registration-port" or "--registration-certificate" or "--pvf-path" or "--data-dir")
+            "--dungeon-entry-probe" or "--auction-probe" or "--auction-seed" or "--teleport-potion-gates" or "--adventure-weekly" or "--promotion-page" or "--epic-road-2019" or "--town-jump" or "--pc-room" or "--party-relay" or "--party-relay-base-port" or "--party-relay-pool" or "--party-relay-rebind-timeout" or "--public-address" or "--hosted-dungeon-eligibility" or "--hosted-dungeon-eligibility-host" or "--battle-pass-season" or "--battle-pass-start" or "--recharge-web-port" or "--registration-port" or "--registration-certificate" or "--pvf-path" or "--data-dir")
         {
             string name = args[index++];
             if (index == args.Length || string.IsNullOrWhiteSpace(args[index]) || args[index].StartsWith("--", StringComparison.Ordinal))

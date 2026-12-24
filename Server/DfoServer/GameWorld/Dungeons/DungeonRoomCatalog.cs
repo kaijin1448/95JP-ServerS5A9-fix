@@ -209,7 +209,29 @@ internal sealed class DungeonRoomCatalog
 
     public DungeonRoomDefinition WithLostLandWarps(DungeonRoomDefinition room)
     {
+        (DungeonPoint Destination, int PlayerX, int PlayerY)? ReadMove(int objectId, string path)
+        {
+            IReadOnlyList<PvfToken> tokens = archive.ReadTokens(path);
+            if ((objectId, path) is not ((37052, "passiveobject/actionobject/map/lostland/movemap/action/basic8.act") or
+                (37053, "passiveobject/actionobject/map/lostland/movemap/action/basic9.act")))
+                return DungeonLostLandWarpRules.UnconditionalMove(tokens, archive.ResolveString);
+
+            // 两扇守卫门只接受 35×35；在副本上归一化这两个值，复用固定 40×40 的完整动作校验。
+            if (tokens.Count != 34 || tokens[14] is not { Type: 0, Value: 35 } ||
+                tokens[15] is not { Type: 0, Value: 35 }) return null;
+            var normalized = tokens.ToArray();
+            normalized[14] = normalized[15] = new PvfToken(0, 40);
+            return DungeonLostLandWarpRules.UnconditionalMove(normalized, archive.ResolveString);
+        }
+
         var warps = new List<DungeonLostLandWarp>();
+        try
+        {
+            if (DungeonLostLandGuardianGate.Read(room, passiveObjects,
+                file => archive.Contains(file) ? archive.ReadTokens(file) : [], archive.ResolveString) is { } guardianGate)
+                warps.Add(guardianGate);
+        }
+        catch (InvalidDataException) { }
         for (int ordinal = 0; ordinal < room.PassiveObjects.Count; ordinal++)
         {
             var source = room.PassiveObjects[ordinal];
@@ -222,7 +244,7 @@ internal sealed class DungeonRoomCatalog
                 string path = PvfArchive.NormalizePath(objectPath[..(objectPath.LastIndexOf('/') + 1)] + action);
                 if (!path.StartsWith("passiveobject/",StringComparison.Ordinal) || !path.EndsWith(".act",StringComparison.Ordinal) ||
                     !archive.Contains(path)) continue;
-                if (DungeonLostLandWarpRules.UnconditionalMove(archive.ReadTokens(path),archive.ResolveString) is { } move)
+                if (ReadMove(source.ObjectId, path) is { } move)
                     warps.Add(new(ordinal,source.ObjectId,objectPath,path,move.Destination,move.PlayerX,move.PlayerY));
                 else if (DungeonLostLandWhirlwind.Read(ordinal,source,passiveObjects,
                     file => archive.Contains(file) ? archive.ReadTokens(file) : [],archive.ResolveString) is { } whirlwind)
