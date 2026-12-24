@@ -148,7 +148,7 @@ internal sealed partial record DevelopmentRequest(DevelopmentAction Action, stri
         ["quest-batch"] = (DevelopmentAction.QuestBatch, true, 1, 1),
         ["points"] = (DevelopmentAction.Points, true, 0, 0),
         ["rename"] = (DevelopmentAction.Rename, true, 1, 1),
-        ["char-delete"] = (DevelopmentAction.CharDelete, true, 1, 1),
+        ["char-delete"] = (DevelopmentAction.CharDelete, true, 1, 2),
         ["character-copy"] = (DevelopmentAction.CharacterCopy, true, 3, 3),
         ["stats"] = (DevelopmentAction.Stats, true, 0, 0),
         ["luke-reward-list"] = (DevelopmentAction.LukeRewardList, true, 1, 3),

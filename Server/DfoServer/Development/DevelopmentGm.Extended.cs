@@ -434,8 +434,13 @@ internal static partial class DevelopmentGm
             case DevelopmentAction.CharDelete:
             {
                 if (!string.Equals(args[0], request.Name, StringComparison.Ordinal)) throw new InvalidDataException("确认角色名与目标角色名不一致");
+                ushort? expectedId = args.Length > 1
+                    ? ushort.TryParse(args[1], out var id) && id != 0 ? id : throw new InvalidDataException("角色身份无效")
+                    : null;
                 Func<AccountOwners.Lease, Character, CharacterDeletion> delete = (lease, character) =>
                 {
+                    if (expectedId.HasValue && character.Id != expectedId.Value)
+                        throw new InvalidOperationException("角色名册已变化，请重新读取");
                     var target = repository.LoadDeletionTarget(lease, character.Slot);
                     if (target.Id != character.Id || target.Name != character.Name) throw new InvalidOperationException("角色名册已变化，请重试");
                     if (target.AdventureBusy) throw new InvalidDataException("角色正在冒险团远征中，无法删除");

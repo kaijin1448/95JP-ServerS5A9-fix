@@ -17,6 +17,33 @@ namespace DfoServer;
 // 移植自独立GM工具的扩展命令：真实资源下的目录退役、货币、发放、删除、邮箱、任务链与在线路由。
 internal static class DevelopmentGmExtendedTests
 {
+    internal static void RunCharDelete()
+    {
+        using var f = new MailboxPersistenceTests.Fixture();
+        ushort id = f.Other.Id;
+        f.Repository.Create(f.OtherOwner, new("Legacy", new(38, 1, 450, 234, 0), null));
+        f.OtherOwner.Dispose();
+        var catalog = new DevelopmentCatalog(null!, null!, null);
+        string Answer(string line) => DevelopmentGm.Answer(line, "other", f.Repository, f.Owners, _ => null, catalog: catalog);
+        bool InRoster()
+        {
+            using var owner = f.Owners.Acquire("other", () => { });
+            return f.Repository.ListRoster(owner).Any(row => row.Id == id);
+        }
+
+        int wrongId = id == 1 ? 2 : 1;
+        TestCheck.That(Answer($"char-delete Other Other {wrongId}") == "ERR 角色名册已变化，请重新读取" && InRoster(),
+            "同名角色身份不匹配时拒绝删除并保留原角色");
+        foreach (string invalid in new[] { "0", "65536", "bad" })
+            TestCheck.That(Answer($"char-delete Other Other {invalid}") == "ERR 角色身份无效" && InRoster(),
+                "无效角色身份不能退回仅按名称删除: " + invalid);
+        TestCheck.That(Answer($"char-delete Other Other {id}").StartsWith("OK ", StringComparison.Ordinal) && !InRoster(),
+            "确认名和预期角色ID均匹配时删除成功");
+        TestCheck.That(Answer("char-delete Legacy Legacy").StartsWith("OK ", StringComparison.Ordinal) &&
+            Answer("points Legacy").StartsWith("ERR ", StringComparison.Ordinal), "不带预期ID的旧命令仍可删除");
+        f.Integrity();
+    }
+
     public static void RunResources(TownCatalog towns, ItemResources resources, PvfArchive pvf, QuestCatalog quests, DfoServer.GameWorld.Characters.CharacterCatalog characters)
     {
         int before = TestCheck.Count;
@@ -397,6 +424,7 @@ internal static class DevelopmentGmExtendedTests
         TestCheck.That(Answer("char-delete Other Wrong", session).StartsWith("ERR "), "删除须输入一致的角色名");
         f.Integrity();
         TestCheck.That(Answer("char-delete Other Other", session).StartsWith("OK ") && Answer("points Other", session).StartsWith("ERR "), "离线（选角）角色可永久删除，删除后查不到");
+        RunCharDelete();
         {
             // 夹具：独立存档中已接管额外SP/TP来源（BonusSp/BonusTp=0）的1级角色，走真实离线写入路径（不扰动上面会话的名册世代）。
             using var g = new MailboxPersistenceTests.Fixture();
