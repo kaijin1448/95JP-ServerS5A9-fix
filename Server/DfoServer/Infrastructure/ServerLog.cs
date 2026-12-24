@@ -10,6 +10,7 @@ internal sealed class ServerLog(string directory, TextWriter? output = null, boo
         ? new(Path.Combine(directory, "server.jsonl"), error => Console.Error.WriteLine("Server log failed: " + error.Message)) : null;
     readonly TextWriter? console = output is null ? null : TextWriter.Synchronized(output);
     int consoleFailed;
+    int fileFailed;
     int failureReported;
 
     public void Write(string kind, object detail)
@@ -29,7 +30,18 @@ internal sealed class ServerLog(string directory, TextWriter? output = null, boo
         }
         var time = DateTimeOffset.Now;
         string line = JsonSerializer.Serialize(new { Time = time, Kind = kind, Detail = detail }) + "\n";
-        file?.Append(line);
+        if (file is not null && Volatile.Read(ref fileFailed) == 0)
+        {
+            try { file.Append(line); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ObjectDisposedException)
+            {
+                if (Interlocked.Exchange(ref fileFailed, 1) == 0)
+                {
+                    try { (failureOutput ?? Console.Error).WriteLine("File log disabled: " + error.Message); }
+                    catch (Exception consoleError) when (consoleError is IOException or ObjectDisposedException) { }
+                }
+            }
+        }
         if (console is null || Volatile.Read(ref consoleFailed) != 0 || !ShowsOnConsole(kind))
             return;
 

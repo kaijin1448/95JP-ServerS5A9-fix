@@ -101,6 +101,16 @@ internal static class BufferedLogTests
             Directory.CreateDirectory(root);
             string path = Path.Combine(root, "server.jsonl");
             File.WriteAllText(path, "{\"seed\":true}\n", new UTF8Encoding(false));
+            // 用已有文件占住目录路径，让首次打开日志文件稳定触发 IOException。
+            using var output = new StringWriter();
+            using var failuresOutput = new StringWriter();
+            var unavailable = new ServerLog(path, output, failureOutput: failuresOutput);
+            unavailable.Write("server_ready", new { Pid = 1 });
+            unavailable.Write("server_ready", new { Pid = 2 });
+            TestCheck.That(failuresOutput.ToString().Split("File log disabled: ").Length == 2 &&
+                output.ToString().Split("[server_ready]").Length == 3,
+                "文件日志失败只降级一次，两次业务日志仍输出到控制台");
+            Reject<IOException>(unavailable.Dispose);
             using (var log = new ServerLog(root))
             {
                 await Task.WhenAll(Enumerable.Range(0, 8).Select(worker => Task.Run(() =>

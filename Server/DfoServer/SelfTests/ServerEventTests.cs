@@ -300,6 +300,10 @@ internal static class ServerEventTests
             first.SeasonKey.StartsWith("local-", StringComparison.Ordinal), "无历史仅首次选最近合法周四起点和稳定技术季标识");
         That(DfoServer.Persistence.BattlePassDefaultConfiguration.Resolve(directory, now.AddDays(100)) == first,
             "跨重启和过期仍沿原稳定季，不重新取本周或自动换季");
+        using (var shared = new FileStream(Path.Combine(directory, "battle-pass-default.json"), FileMode.Open,
+            FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
+            That(DfoServer.Persistence.BattlePassDefaultConfiguration.Resolve(directory, now) == first,
+                "已有允许共享读取的写句柄时仍能读取稳定赛季");
         string concurrent = Path.Combine(root, "pass-concurrent"); Directory.CreateDirectory(concurrent);
         _ = new ServerEventRepository(Path.Combine(concurrent, "game.db")).Read(2520);
         var results = new DfoServer.Persistence.BattlePassDefaultConfiguration[4];
