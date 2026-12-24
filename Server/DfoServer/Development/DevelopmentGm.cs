@@ -60,6 +60,8 @@ internal static partial class DevelopmentGm
                 return SetAdventurerBenefit(repository, owners, find, request, debugSettings);
             if (request.Action == DevelopmentAction.DirectMarriage)
                 return DirectMarriage(repository, owners, find, request, catalog);
+            if (request.Action == DevelopmentAction.MarriageReplace)
+                return ReplaceMarriage(repository, owners, find, request, catalog);
             if (request.Action is DevelopmentAction.GuildCreateInfo or DevelopmentAction.GuildCreate)
                 return CreateGuild(repository, owners, find, request, catalog);
             if (request.Action == DevelopmentAction.ProfessionOptions)

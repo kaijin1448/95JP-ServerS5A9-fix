@@ -96,7 +96,8 @@ internal enum DevelopmentAction
     NpcFavorMax,
     LuckyProfession,
     ReturningAdventurer,
-    Adventure
+    Adventure,
+    MarriageReplace
 }
 
 internal sealed partial record DevelopmentRequest(DevelopmentAction Action, string Account, string Name, int Primary, int Secondary)
@@ -127,6 +128,7 @@ internal sealed partial record DevelopmentRequest(DevelopmentAction Action, stri
         ["adventure"] = (DevelopmentAction.Adventure, false, 1, 3),
         ["returning-adventurer"] = (DevelopmentAction.ReturningAdventurer, true, 0, 0),
         ["wallet"] = (DevelopmentAction.Wallet, true, 0, 0),
+        ["marriage-replace"] = (DevelopmentAction.MarriageReplace, true, 8, 8),
         ["currency"] = (DevelopmentAction.Currency, true, 3, 3),
         ["item-categories"] = (DevelopmentAction.ItemCategories, false, 0, 0),
         ["item-search"] = (DevelopmentAction.ItemSearch, false, 5, 32),
@@ -543,7 +545,7 @@ internal sealed partial record DevelopmentRequest(DevelopmentAction Action, stri
         Action == DevelopmentAction.AccountSupport ? Args.Length == 2 :
         Action is DevelopmentAction.SupportCompanion or DevelopmentAction.SupportCompanions or DevelopmentAction.SupportCompanionProfile ? Primary >= 0 :
         Action is DevelopmentAction.CashShopExpiration or DevelopmentAction.CashShopUsablePeriod or DevelopmentAction.InfiniteFatigue or DevelopmentAction.PcRoom or DevelopmentAction.SummonWangFugui or DevelopmentAction.SummonGuangbing or DevelopmentAction.SummonFemaleCrusader or DevelopmentAction.SummonEnchantress ? Primary >= 0 :
-        Action is DevelopmentAction.NpcFavorMax or DevelopmentAction.GuildCreate or DevelopmentAction.CharacterCopy or DevelopmentAction.Recharge or DevelopmentAction.LukeRewardClaim or DevelopmentAction.Currency or DevelopmentAction.Grant or DevelopmentAction.SetGrant or DevelopmentAction.ItemDelete or DevelopmentAction.ItemClear or DevelopmentAction.MailDelete or DevelopmentAction.QuestChain or DevelopmentAction.QuestBatch or DevelopmentAction.ItemAmplify or DevelopmentAction.ItemEdit or DevelopmentAction.Rename or DevelopmentAction.CharDelete or DevelopmentAction.TitleComplete ||
+        Action is DevelopmentAction.MarriageReplace or DevelopmentAction.NpcFavorMax or DevelopmentAction.GuildCreate or DevelopmentAction.CharacterCopy or DevelopmentAction.Recharge or DevelopmentAction.LukeRewardClaim or DevelopmentAction.Currency or DevelopmentAction.Grant or DevelopmentAction.SetGrant or DevelopmentAction.ItemDelete or DevelopmentAction.ItemClear or DevelopmentAction.MailDelete or DevelopmentAction.QuestChain or DevelopmentAction.QuestBatch or DevelopmentAction.ItemAmplify or DevelopmentAction.ItemEdit or DevelopmentAction.Rename or DevelopmentAction.CharDelete or DevelopmentAction.TitleComplete ||
         Action == DevelopmentAction.EquipSlots && Args.Length == 1 ||
         Action == DevelopmentAction.ExpertJob && Args.Length == 2 ||
         Action is DevelopmentAction.Level or DevelopmentAction.Story or DevelopmentAction.Grow or DevelopmentAction.QuestAdd or DevelopmentAction.QuestRemove or DevelopmentAction.QuestClear or DevelopmentAction.Skill or DevelopmentAction.Gold or DevelopmentAction.Item or DevelopmentAction.Sp or DevelopmentAction.Tp or DevelopmentAction.Contract or DevelopmentAction.BlackDiamond or DevelopmentAction.GoldCard or DevelopmentAction.FatigueBatteryFill or DevelopmentAction.DungeonLimitReset or DevelopmentAction.WeeklyEntryReset or DevelopmentAction.RewardLimitReset;

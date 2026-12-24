@@ -25,6 +25,7 @@ internal static class DevelopmentGmExtendedTests
         var mailbox = new MailboxService(f.Repository, resources.Items, resources.GoldLimits, resources.EpicPieces);
         var catalog = new DevelopmentCatalog(pvf, resources, quests) { Stats = new DfoServer.Game.Characters.CharacterStatComputer(characters), NpcFavor = new NpcFavorCatalog(pvf) };
         MarriagePersistenceTests.RunDirectResources(catalog);
+        MarriagePersistenceTests.RunReplacementResources(catalog);
         string Answer(string line, GameSession? session = null) => DevelopmentGm.Answer(line, "other", f.Repository, f.Owners,
             _ => session, mailbox, resources.Items, catalog: catalog);
         JsonElement Json(string text)

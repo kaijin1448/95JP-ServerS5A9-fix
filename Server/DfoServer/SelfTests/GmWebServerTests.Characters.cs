@@ -59,6 +59,13 @@ internal static partial class GmWebServerTests
             data.Commands.Last() == "account acct lucky-profession Hero off", "幸运开关携带明确关闭值");
         TestCheck.That((await Post("/api/marriage/create", new { account = "acct", name = "Hero", partnerAccount = "second", partnerName = "Partner", confirm = true })).IsSuccessStatusCode &&
             data.Commands.Last() == "account acct direct-marriage Hero second Partner", "直接婚姻复用双方owner事务并保留对方账号身份");
+        string relationship = Guid.NewGuid().ToString("N");
+        TestCheck.That((await Post("/api/marriage/replace", new { account = "acct", name = "Hero", characterId = 7, revision = 4,
+            marriageId = relationship, marriageRevision = 9, partnerAccount = "second", partnerName = "Partner", partnerId = 8, partnerRevision = 2, confirm = true })).IsSuccessStatusCode &&
+            data.Commands.Last() == $"account acct marriage-replace Hero second Partner 7 4 {relationship} 9 8 2", "替换HTTP无损传递双方角色及原关系CAS，不拆成两次写");
+        int replaceCommands = data.Commands.Count;
+        TestCheck.That((await Post("/api/marriage/replace", new { account = "acct", name = "Hero", partnerAccount = "second", partnerName = "Partner", confirm = true })).StatusCode == HttpStatusCode.BadRequest &&
+            data.Commands.Count == replaceCommands, "替换缺身份和版本时在执行业务前拒绝");
         TestCheck.That((await Post("/api/guild/create", new { account = "acct", name = "Hero", guildName = "测试公会", expectedCost = 300000, confirm = true })).IsSuccessStatusCode &&
             data.Commands.Last() == "account acct guild-create Hero " + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("测试公会")) + " 300000",
             "创建公会以编码名称及实读费用进入正常建会业务");

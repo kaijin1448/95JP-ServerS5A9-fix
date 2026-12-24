@@ -127,6 +127,7 @@ internal static class SelfTestRunner
         MarriageFailureTests.RunCore();
         SharedEffectItemTests.RunCore();
         Testing.Inventory.BoosterCharacterPoolTests.RunCore();
+        MarriagePersistenceTests.RunReplacementCore();
         MarriagePersistenceTests.RunCore();
         MarriagePreparationTests.RunCore();
         MarriageLifecycleTests.RunCore();
