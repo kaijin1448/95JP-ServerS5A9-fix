@@ -2,9 +2,9 @@
 
 本文件供 AI Agent 或新成员按顺序执行，用于在本机、局域网或 Linux 服务器部署 95 联机服务端、安装客户端并进入游戏。
 
-- 仓库：https://github.com/skyhen/95JP-Store （私有，需管理员邀请）
+- 仓库：https://github.com/kaijin1448/95JP-Store-v2 （公开；源码基线源于 https://github.com/skyhen/95JP-Store）
 - 服务端：C# / .NET 10 / SQLite
-- 客户端资源：README 网盘 + GitHub Releases
+- 客户端资源：README 网盘 + 本仓库 Releases（v1.0.1 修复配套资源）
 - 参考：`README.md`、`CONTRIBUTING.md`、`docs/KNOWN_ISSUES.md`、`docs/VALIDATION.md`
 
 ## 0. 前置条件
@@ -21,11 +21,11 @@
 ## 1. 获取源码
 
 ```powershell
-git clone https://github.com/skyhen/95JP-Store.git
-cd 95JP-Store
+git clone https://github.com/kaijin1448/95JP-Store-v2.git
+cd 95JP-Store-v2
 ```
 
-私有仓库需要仓库管理员先邀请你的 GitHub 账号。Linux 上用同样的 `git clone` 命令。
+本仓库为公开仓库；Linux 上用同样的 `git clone` 命令。
 
 ## 2. 构建服务端
 
@@ -40,9 +40,7 @@ dotnet ./Server/DfoServer/bin/Release/net10.0/DfoServer.dll --help
 
 ## 3. 准备 PVF
 
-1. 从 Releases（tag `20261203`）下载 PVF，二选一：
-   - `Script_NoMod.pvf` = Script无魔改.pvf
-   - `Script_Mod.pvf` = Script魔改.pvf
+1. 从本仓库 Releases（tag `v1.0.1`）下载 `Script_Mod.pvf`（v1.0.1 修复配套 PVF）。
 2. 重命名为 `Script.pvf`，放到服务端可读路径，例如 `D:\game-resources\Script.pvf`。
 3. 记录 SHA256，确保客户端与服务端使用同一文件：
 
@@ -50,9 +48,8 @@ dotnet ./Server/DfoServer/bin/Release/net10.0/DfoServer.dll --help
 Get-FileHash 'D:\game-resources\Script.pvf' -Algorithm SHA256
 ```
 
-参考值（Release 说明中的完整值）：
-- 无魔改：`A20E2D50A65138154A0914AD5C8B127DD39F246DC62F4F162D749B7ACB4696DF`
-- 魔改：`217AD55FC82DF615EFCABD3B8AE93756180E5EBEE4E761581E0BD52194D8962D`
+参考值（`v1.0.1` Release 中的完整值）：
+- `Script_Mod.pvf`：`8d69f32e5b4cb2e56b351c4259ee263c649acde8a21f25cdf4f8bafccf8a98b6`
 
 ## 4. 启动服务端（Windows）
 
@@ -153,18 +150,18 @@ sudo chown -R s5a9:s5a9 /opt/s5a9
 公开/已授权访问时：
 
 ```bash
-sudo -u s5a9 git clone https://github.com/skyhen/95JP-Store.git /opt/s5a9/app
+sudo -u s5a9 git clone https://github.com/kaijin1448/95JP-Store-v2.git /opt/s5a9/app
 cd /opt/s5a9/app
 sudo -u s5a9 dotnet build ServerS5A9.slnx -c Release
 sudo -u s5a9 dotnet /opt/s5a9/app/Server/DfoServer/bin/Release/net10.0/DfoServer.dll --help
 ```
 
-私有仓库需要在 GitHub 仓库 **Settings → Deploy keys** 添加一个只读部署密钥，然后用 SSH 地址克隆：
+如需只读部署密钥，可在 GitHub 仓库 **Settings → Deploy keys** 添加一个只读公钥，然后用 SSH 地址克隆：
 
 ```bash
 sudo -u s5a9 ssh-keygen -t ed25519 -C "s5a9-deploy" -N "" -f /opt/s5a9/.ssh/id_ed25519
 sudo cat /opt/s5a9/.ssh/id_ed25519.pub    # 把输出添加到 Deploy keys
-sudo -u s5a9 git clone git@github.com:skyhen/95JP-Store.git /opt/s5a9/app
+sudo -u s5a9 git clone git@github.com:kaijin1448/95JP-Store-v2.git /opt/s5a9/app
 ```
 
 ### 5.4 准备 PVF
@@ -307,29 +304,32 @@ dotnet ./Server/DfoServer/bin/Release/net10.0/DfoServer.dll --selftest-core
 ### 7.1 下载
 
 1. 从 README 的网盘链接下载客户端整合包并解压（提取码见 README）。
-2. 从 Releases（tag `20261203`）下载与服务端配套的文件：
-   - `Script_NoMod.pvf`（无魔改）或 `Script_Mod.pvf`（魔改）
-   - `DNF95__h2_20261003.exe`
+2. 从本仓库 Releases（tag `v1.0.1`）下载与 `v1.0.1` 服务端配套的文件：
+   - `Script_Mod.pvf`（v1.0.1 修复版 PVF，安装时重命名为 `Script.pvf`）
+   - `95JP.dll`（修复版客户端模块：去掉 CharacterScore 的 ARAD 校验、战力面板 200ms 轮询）
+   - `95jp-score-resources.zip`（战力面板图包、`.95jp-score/` 与 `CharacterScore.ini`）
+   - `SHA256SUMS.txt`（以上文件 SHA256 清单）
 3. 校验文件：
 
 ```powershell
-certutil -hashfile Script_NoMod.pvf SHA256
 certutil -hashfile Script_Mod.pvf SHA256
-certutil -hashfile DNF95__h2_20261003.exe SHA256
+certutil -hashfile 95JP.dll SHA256
+certutil -hashfile 95jp-score-resources.zip SHA256
 ```
 
-EXE 参考值：`F2B080DACE6011957F6081EDAC9DA3027BAFD04A2C0A971C729E8BFB9835D209`。
+参考值：`Script_Mod.pvf` `8d69f32e5b4cb2e56b351c4259ee263c649acde8a21f25cdf4f8bafccf8a98b6`；`95JP.dll` `264a6652a054d662e8fb858b5a26f35fc8fda35f2ebf257cec55e9c65271e170`。
 
 ### 7.2 替换文件
 
-1. 备份客户端根目录原有的 `Script.pvf` 和启动 EXE。
-2. 将下载的 PVF 重命名为 `Script.pvf`，覆盖客户端根目录同名文件（与游戏 EXE 同级；若整合包放在其他目录，以原位置为准）。
-3. 用下载的 EXE 替换客户端游戏 EXE；若启动器写死了旧 EXE 名，同步修改启动器配置。
-4. 客户端放在非系统目录，避免写权限问题。
+1. 先退出游戏与启动器（`ARAD.exe` / 自备的 `95JP-online.exe`），备份客户端根目录原有的 `Script.pvf`、`95JP.dll` 与 `CharacterScore.ini`。
+2. 将下载的 `Script_Mod.pvf` 重命名为 `Script.pvf`，覆盖客户端根目录同名文件（与游戏 EXE 同级；若整合包放在其他目录，以原位置为准）。
+3. 将 `95JP.dll` 覆盖到客户端根目录（启动器由使用者自行准备/构建，本仓库 Releases 不提供）。
+4. 解压 `95jp-score-resources.zip`：`ImagePacks2/` 下的 NPK 放进客户端 `ImagePacks2/`；`.95jp-score/` 与 `CharacterScore.ini` 放到客户端根目录（若客户端已有 `CharacterScore.ini`，保留其中的服务器配置并确认 `ExtractedSkin=1`）。
+5. 客户端放在非系统目录，避免写权限问题。
 
 ### 7.3 配置服务器地址
 
-- 打开客户端自带启动器/登录器，把服务器地址改为服务端 `--public-address` 的 IP，端口与服务端参数一致（示例频道 15100、游戏 15101）。
+- 若客户端使用自备的 `95JP-online.exe`，修改客户端根目录 `client.ini` 的 `[server]` 下 `address`/`port` 为服务端 `--public-address` 与对应端口；其他启动器/登录器把服务器地址改为服务端 `--public-address` 的 IP，端口与服务端参数一致（示例频道 15100、游戏 15101）。
 - 本仓库不包含启动器项目。若整合包没有启动器，让 Agent 在客户端目录查找 `*.ini`、`*.json`、`*.xml`、`*.cfg` 中的服务器地址字段并修改；找不到时向仓库维护者索取配套启动器。
 - 本机测试填 `127.0.0.1`；局域网填服务器 LAN IP；公网填公网 IP。
 
@@ -383,9 +383,9 @@ EXE 参考值：`F2B080DACE6011957F6081EDAC9DA3027BAFD04A2C0A971C729E8BFB9835D20
 ## 11. Agent 执行清单
 
 1. 确认 .NET 10 SDK、磁盘与网络条件。
-2. 克隆仓库（私有需邀请或部署密钥），`dotnet build` 通过。
-3. 从 Releases 下载 PVF 与 EXE，核对 SHA256。
+2. 克隆公开仓库，`dotnet build` 通过。
+3. 从本仓库 Releases（v1.0.1）下载 PVF、客户端修复文件与 `SHA256SUMS.txt`，核对 SHA256。
 4. 用固定的持久 `data-dir` 启动服务端，确认端口监听与日志正常。
-5. 安装客户端，替换 `Script.pvf` 与 EXE，配置启动器 IP。
+5. 安装客户端，替换 `Script.pvf`、`95JP.dll` 与战力面板图包，配置客户端服务器地址。
 6. 登录、创建角色、进图、组队完成验收；记录日志与结果。
 7. Linux 服务器：按第 5 节安装 .NET、配置 systemd、放行端口并验证重启后数据仍在。
