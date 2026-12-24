@@ -26,8 +26,10 @@ internal sealed partial class TownProjection(TownCatalog towns, CharacterStatCom
     MarriageProjection? marriage = null, ServerEventService? events = null, MileageShopCatalog? mileageShop = null,
     Func<CashShopPromotionCatalog>? promotionCatalog = null, CashShopPromotionPageService? promotionPages = null, ItemCatalog? items = null,
     DfoServer.Game.Inventory.Services.InventoryKnightShieldService? knightShields = null, bool epicRoadAvailable = false,
-    CashShopCatalog? cashShop = null, PublicProfileStatBonus? publicProfileStats = null, ServerLog? log = null)
+     CashShopCatalog? cashShop = null, PublicProfileStatBonus? publicProfileStats = null, ServerLog? log = null,
+     IReadOnlySet<int>? commonBalanceMaterials = null)
 {
+    readonly IReadOnlySet<int>? commonBalanceMaterials = commonBalanceMaterials;
     const ushort JonathanVisibleEvent = 2395;
     internal const ushort BattlePassEventId = 2520;
     internal DfoServer.Game.BattlePass.BattlePassMissionPolicy? BattlePassMissions { get; set; }
@@ -56,17 +58,48 @@ internal sealed partial class TownProjection(TownCatalog towns, CharacterStatCom
         foreach (var body in AccountMaterialPackets.Balances(character.Inventory.AccountWallet, before))
             await context.Notify(NotiPacketType.ACCOUNT_MATERIAL_STORAGE_INFO, body,
                 before is null ? "account_material_initialize" : "account_material_committed", canSend);
-        if (context.ActivityCalendarItems is { } calendar && calendar.Epoch == context.Session.SelectionEpoch && calendar.ItemIds.Length != 0)
+        if (items is not null && context.ActivityCalendarItems is { } activeCalendar &&
+            activeCalendar.Epoch == context.Session.SelectionEpoch)
         {
-            bool CalendarCurrent() => canSend?.Invoke() != false && context.Session.SelectionEpoch == calendar.Epoch &&
-                context.Session.Selected?.Id == character.Id && context.ActivityCalendarItems?.ItemIds == calendar.ItemIds;
-            long nowUnix = timer.GetUtcNow().ToUnixTimeSeconds();
-            foreach (var (list, ids) in CalendarLists(calendar.ItemIds))
+            int[] raidIds = activeCalendar.ItemIds.Where(id => items.Get(id).AccountMaterial is { CommonInventory: false }).ToArray();
+            if (raidIds.Length != 0)
             {
+                bool CalendarCurrent() => canSend?.Invoke() != false && context.Session.Selected?.Id == character.Id &&
+                    context.Session.SelectionEpoch == activeCalendar.Epoch && context.ActivityCalendarItems?.ItemIds == activeCalendar.ItemIds;
                 if (before is null)
-                    await context.Notify(NotiPacketType.ITEM_LIST, ActivityCalendarItemPackets.Full(list, character.Inventory.AccountWallet, ids, character.Inventory, nowUnix),
+                    await context.Notify(NotiPacketType.ITEM_LIST,
+                        ActivityCalendarItemPackets.Full(ActivityCalendarItemPackets.RaidList, character.Inventory.AccountWallet,
+                            raidIds, character.Inventory, timer.GetUtcNow().ToUnixTimeSeconds()),
                         "activity_calendar_items_resync", CalendarCurrent);
-                else foreach (var (body, obtained) in ActivityCalendarItemPackets.Changes(list, before, character.Inventory.AccountWallet, ids, beforeInventory, character.Inventory))
+                else foreach (var (body, obtained) in ActivityCalendarItemPackets.Changes(ActivityCalendarItemPackets.RaidList,
+                    before, character.Inventory.AccountWallet, raidIds, beforeInventory, character.Inventory))
+                    await context.Notify(obtained ? NotiPacketType.UPDATE_ITEM_LIST : NotiPacketType.UPDATE_ITEM_LIST_NOT_NOTICE,
+                        body, obtained ? "activity_calendar_item_obtained" : "activity_calendar_item_committed", CalendarCurrent);
+            }
+        }
+        if (items is not null)
+        {
+            var calendar = context.ActivityCalendarItems is { } active && active.Epoch == context.Session.SelectionEpoch
+                ? active : ((long Epoch, int[] ItemIds)?)null;
+            int[] reserved = calendar is { } current ? CalendarCommonIds(current.ItemIds) : [];
+            int[] newIds = CommonInventoryMaterialIds(reserved, character.Inventory, character.Inventory.AccountWallet);
+            if (before is null)
+                await context.Notify(NotiPacketType.ITEM_LIST,
+                    SpecialFull(context, character.Inventory, DfoServer.Game.Inventory.Models.InventoryListType.AccountCommon),
+                    "account_common_inventory_initialize", canSend);
+            else
+            {
+                int[] oldIds = CommonInventoryMaterialIds(reserved, beforeInventory ?? character.Inventory, before);
+                bool CalendarCurrent() => canSend?.Invoke() != false && context.Session.Selected?.Id == character.Id &&
+                    (calendar is null || context.Session.SelectionEpoch == calendar.Value.Epoch) &&
+                    context.ActivityCalendarItems?.ItemIds == calendar?.ItemIds;
+                if (!oldIds.SequenceEqual(newIds))
+                    await context.Notify(NotiPacketType.ITEM_LIST,
+                        ActivityCalendarItemPackets.Full(ActivityCalendarItemPackets.CommonList, character.Inventory.AccountWallet,
+                            newIds, character.Inventory, timer.GetUtcNow().ToUnixTimeSeconds()),
+                        "account_common_inventory_resync", CalendarCurrent);
+                else foreach (var (body, obtained) in ActivityCalendarItemPackets.Changes(ActivityCalendarItemPackets.CommonList,
+                    before, character.Inventory.AccountWallet, newIds, beforeInventory, character.Inventory))
                     await context.Notify(obtained ? NotiPacketType.UPDATE_ITEM_LIST : NotiPacketType.UPDATE_ITEM_LIST_NOT_NOTICE,
                         body, obtained ? "activity_calendar_item_obtained" : "activity_calendar_item_committed", CalendarCurrent);
             }

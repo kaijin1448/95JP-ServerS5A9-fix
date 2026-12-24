@@ -29,6 +29,7 @@ internal static class TcpRegressionTests
         }),
         ("revised-beast", RevisedBeastTcpTests.RunAsync),
         ("quickslot-equipment", QuickSlotEquipmentTcpTests.RunAsync),
+        ("common-exchange-vouchers", CommonExchangeVoucherTcpTests.CommonExchangeVouchersAsync),
         ("monster-mock-battle", MonsterMockBattleTcpTests.RunAsync),
         ("weekly-attendance", WeeklyAttendanceTcpTests.RunAsync),
         ("knight-shield", KnightShieldTcpTests.RunAsync),

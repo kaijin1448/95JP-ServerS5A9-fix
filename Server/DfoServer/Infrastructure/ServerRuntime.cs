@@ -1,5 +1,6 @@
 using DfoServer.Development.Dungeons;
 using System.Collections.Immutable;
+using System.Collections.Frozen;
 using DfoServer.Game.Session;
 using DfoServer.Game.Accounts;
 using DfoServer.Game.Caching;
@@ -402,7 +403,11 @@ internal static class ServerRuntime
             ? new PromotionPageProjection(promotions!, promotionPageService) : null;
         var publicProfileStats = new Game.Characters.PublicProfileStatBonus(
             itemResources.RecoveryConsumables.VariousBuffs, itemResources.CharacterInvestmentMetadata.ReadPublicStatEffects);
-        var projection = new TownProjection(towns, stats, presence, itemResources.EpicPieces, mailboxProjection, settingsProjection, questProjection, learning, titleProjection, adventureProjection, clock, guildPermitDelivery, devil, collectBoxProjection, weaponSkinProjection, parties: parties, epicProduction: epicProductionProjection, dungeons: dungeonCatalog, marriage: marriageProjection, events: events, mileageShop: itemResources.CashShop.Mileage, promotionCatalog: promotionPageService is null ? null : promotions, promotionPages: promotionPageService, items: itemResources.Items, knightShields: knightShields, epicRoadAvailable: epicRoad2019Enabled, cashShop: itemResources.CashShop, publicProfileStats: publicProfileStats, log: log);
+        var commonBalanceMaterials = itemResources.CommonExchangeMaterials.ToHashSet();
+        if (!serverItemRules.AccountRefills.IsEmpty)
+            commonBalanceMaterials.UnionWith(serverItemRules.AccountRefills.Select(row => row.ItemId)
+                .Where(id => itemResources.Items.Get(id).AccountMaterial is { CommonInventory: true }));
+        var projection = new TownProjection(towns, stats, presence, itemResources.EpicPieces, mailboxProjection, settingsProjection, questProjection, learning, titleProjection, adventureProjection, clock, guildPermitDelivery, devil, collectBoxProjection, weaponSkinProjection, parties: parties, epicProduction: epicProductionProjection, dungeons: dungeonCatalog, marriage: marriageProjection, events: events, mileageShop: itemResources.CashShop.Mileage, promotionCatalog: promotionPageService is null ? null : promotions, promotionPages: promotionPageService, items: itemResources.Items, knightShields: knightShields, epicRoadAvailable: epicRoad2019Enabled, cashShop: itemResources.CashShop, publicProfileStats: publicProfileStats, log: log, commonBalanceMaterials: commonBalanceMaterials.ToFrozenSet());
         var creatures = new Game.Creatures.CreatureService(itemResources.Creatures, clock, towns, itemResources.Items);
         var creatureProjection = new CreatureProjection(creatures, presence, questProjection);
         var inventoryProjection = new InventoryProjection(stats, projection, itemResources.EpicPieces, creatureProjection, weaponSkinProjection);

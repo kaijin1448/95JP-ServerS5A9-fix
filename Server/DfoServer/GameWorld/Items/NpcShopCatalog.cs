@@ -20,6 +20,12 @@ internal sealed class NpcShopCatalog
     public FrozenDictionary<int, FrozenDictionary<int, NpcTradingProduct>> Trading { get; }
     public int EquipmentSellRate { get; }
 
+    public FrozenSet<int> CommonExchangeMaterials(ItemCatalog items) => Shops.Values.Where(shop => !shop.Raid)
+        .SelectMany(shop => shop.Items).Concat(Trading.Values.SelectMany(products => products.Keys)).Distinct()
+        .Where(id => items.TryGet(id, out _)).Select(id => items.Get(id)).SelectMany(item => item.ShopPrice.Materials)
+        .Where(material => items.TryGet(material.ItemId, out var template) && template.AccountMaterial is { CommonInventory: true })
+        .Select(material => material.ItemId).ToFrozenSet();
+
     public NpcShopCatalog(PvfArchive pvf)
     {
         const string restrictionsPath = "etc/chn_undeletable_item.etc";
