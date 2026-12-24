@@ -345,6 +345,49 @@ internal static class AvatarPresetTests
         var damaged = duplicate with { Inventory = duplicate.Inventory with
             { Items = duplicate.Inventory.Items.Where(item => item.Position != worn0.Position).ToImmutableArray() } };
         That(!service.PlanSelect(damaged, 0).Accepted, "预设UID仍存在但类型损坏时拒绝，不视为缺件清理");
+        var referenced = target.Inventory with
+        {
+            AvatarPresets = AvatarPresetState.Empty.With(new AvatarPreset(0, "含背包装扮",
+                [Part(0, 10, 1001), Part(1, 12, 1002)]))
+        };
+        That(ReferenceEquals(referenced.AvatarPresets.PruneMissing(referenced), referenced.AvatarPresets),
+            "装备栏和装扮栏的有效引用均保留，未变化时复用原预设");
+        foreach (var invalid in new[]
+        {
+            referenced.Items.Add(bagA with { Position = new(InventoryListType.Avatar, 30) }),
+            referenced.Items.Replace(bagA, bagA with { Core = new(1003, ItemKind.Avatar, 12) }),
+            referenced.Items.Replace(bagA, bagA with { Core = new(1002, ItemKind.Consumable, 1) }),
+            referenced.Items.Replace(bagA, bagA with { Position = new(InventoryListType.AccountCargo, 0) })
+        })
+            That(referenced.AvatarPresets.PruneMissing(referenced with { Items = invalid }).Find(0)!.Parts is [{ ItemUid: 10 }],
+                "重复匹配、模板或种类不符、已移至仓库的装扮引用均剔除");
+        var deletedPlan = InventoryDeleteService.Plan(referenced, bagA.Position, bagA.Core.Value, 1);
+        That(deletedPlan.Accepted && deletedPlan.Plan!.After.AvatarPresets.Find(0)!.Parts.Select(p => p.ItemUid).SequenceEqual([10L]),
+            "删除或分解背包装扮时同步从预设橱窗剔除该引用，保留其余有效部位");
+        var legacyBroken = target with { Inventory = referenced with { Items = referenced.Items.Remove(bagA) } };
+        var cleaned = InventoryCloneAppearanceService.PlanCleanup(legacyBroken, items, 0);
+        That(cleaned.Accepted && cleaned.Plan!.After.AvatarPresets.Find(0)!.Parts.Select(p => p.ItemUid).SequenceEqual([10L]),
+            "登录清理自动修复已损毁的历史预设引用");
+
+        var stone = new ItemTemplate(900, ItemKind.Consumable, 0, 1, 0, 100, 0, 0, 0, "[account]", ushort.MaxValue, 0, "装扮跨界石");
+        var action = new ActionConsumableDefinition(stone, "[avatar transport stone]", [7], 0, -900, 0, 0, ["[village]"]);
+        var rules = new EquipmentTransportCatalog("""
+            [stone type]
+            7
+            [cargo transport stone enable equip type]
+            `[hair avatar]`
+            [/cargo transport stone enable equip type]
+            [/stone type]
+            """);
+        var transport = new EquipmentTransportService(items.Get, _ => action, rules,
+            new EpicPieceCatalog("[piece list]\n101 1001\n[/piece list]"), null!);
+        var sender = target with { Inventory = referenced with
+            { Items = referenced.Items.Add(new(20, new(InventoryListType.Main, 82), new(900, ItemKind.Consumable, 1))) } };
+        var recipient = CharacterRosterEntry.FromCharacter(target with { Id = 2 });
+        var error = transport.Plan(sender, recipient, new(82, 0, 7, 1), "[village]", out var transfer);
+        That(error == 0 && transfer!.Transferred.Uid == bagA.Uid &&
+            transfer.Inventory.After.AvatarPresets.Find(0)!.Parts.Select(p => p.ItemUid).SequenceEqual([10L]),
+            "装扮跨界只清除转出实例的预设引用，保留其余有效部位");
         var wrongKind = Role(worn0, worn1, bagA, bagB, bagC) with
         {
             Inventory = character.Inventory with

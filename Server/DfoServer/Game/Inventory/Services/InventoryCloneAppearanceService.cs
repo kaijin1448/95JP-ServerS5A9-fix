@@ -66,6 +66,7 @@ internal static class InventoryCloneAppearanceService
             return item with { Avatar = Clear(avatar) };
         }).ToImmutableArray();
         var after = changed ? before with { Items = items } : before;
+        after = after with { AvatarPresets = after.AvatarPresets.PruneMissing(after) };
         // 同步当前橱窗，避免客户端仍显示清理前的穿戴快照。
         var result = AvatarPresetService.SyncActive(new(true, 0,
             new(before, after, "clone_avatar_source_cleanup", new(character))
