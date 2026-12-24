@@ -59,6 +59,15 @@ internal static class AvatarSocketTests
         That((opener with { Mode = 0 }).Allows(template) && !(opener with { Mode = 1 }).Allows(template) &&
             !(opener with { Mode = 0 }).Allows(template with { CloneAvatar = true }) &&
             (opener with { Mode = 1 }).Allows(template with { CloneAvatar = true }), "参数0/1分别限制普通及克隆装扮");
+        var artifact = template with { Grade = 4, Rarity = 3 };
+        That(opener.Allows(artifact) && opener.Allows(artifact with { CloneAvatar = true }) &&
+            !opener.Allows(artifact with { Grade = 5 }) && !opener.Allows(artifact with { EquipmentSlot = 8 }),
+            "7421保留稀有用途并扩展神器普通及克隆装扮，仍排除皮肤和未知等级");
+        That(!(opener with { Item = sourceTemplate with { Id = 7422 } }).Allows(artifact) &&
+            !(opener with { Item = sourceTemplate with { Grade = 1 } }).Allows(artifact) &&
+            !(opener with { AllowedTargets = [101] }).Allows(artifact) &&
+            (opener with { AllowedTargets = [100] }).Allows(artifact),
+            "神器扩展仅限原等级的7421，其他开孔器及资源白名单保持原资格");
         var limited = AvatarSocketOpenerDefinition.Parse(raw with { DeclaredFields = ["add socket limited avatar"] }, sourceTemplate, [100])!;
         That(limited.Allows(template) && !limited.Allows(template with { Id = 101 }), "白名单按模板限制，不能只检查grade");
         foreach (var bad in new[]
