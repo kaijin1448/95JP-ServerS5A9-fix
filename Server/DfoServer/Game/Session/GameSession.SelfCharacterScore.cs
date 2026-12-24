@@ -3,11 +3,13 @@ namespace DfoServer.Game.Session;
 internal sealed partial class GameSession
 {
     internal const int SelfScoreCooldownSeconds = 5;
+    // 机器查询（#cp-score/N 带 nonce）供客户面板实时刷新，用短冷却；人类 `#战力` 仍 5 秒。
+    internal const int SelfScoreMachineCooldownMilliseconds = 500;
     long? selfScoreLastStarted;
     CharacterScoreNoticeCapture? selfScorePending;
 
     // 只有本人当前角色，不接受客户端账号/角色参数；限频随会话存活，切角不清零。
-    internal (CharacterScoreNoticeCapture? Capture, string Status) TryBeginSelfCharacterScore()
+    internal (CharacterScoreNoticeCapture? Capture, string Status) TryBeginSelfCharacterScore(bool machine = false)
     {
         if (!owner.IsCurrent) return (null, "stale_generation");
         try
@@ -18,7 +20,8 @@ internal sealed partial class GameSession
                 if (Volatile.Read(ref selfScorePending) is not null) return (null, "busy");
                 var clock = timeProvider ?? TimeProvider.System;
                 long stamp = clock.GetTimestamp();
-                if (selfScoreLastStarted is { } previous && clock.GetElapsedTime(previous, stamp) < TimeSpan.FromSeconds(SelfScoreCooldownSeconds))
+                if (selfScoreLastStarted is { } previous && clock.GetElapsedTime(previous, stamp) <
+                    TimeSpan.FromMilliseconds(machine ? SelfScoreMachineCooldownMilliseconds : SelfScoreCooldownSeconds * 1000))
                     return (null, "throttled");
                 var capture = CaptureCharacterScoreNotice(owner.Account, selected.Name);
                 selfScoreLastStarted = stamp;

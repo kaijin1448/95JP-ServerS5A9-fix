@@ -34,7 +34,7 @@ internal sealed class SelfCharacterScoreProjection(
     public string Query(GameConnectionContext context, string? nonce = null, int machineVersion = 1)
     {
         if (machineVersion == 2 && (nonce is null || combat is null)) return "unavailable";
-        var (capture, status) = context.Session.TryBeginSelfCharacterScore();
+        var (capture, status) = context.Session.TryBeginSelfCharacterScore(machine: nonce is not null);
         if (capture is null) return status;
         try
         {

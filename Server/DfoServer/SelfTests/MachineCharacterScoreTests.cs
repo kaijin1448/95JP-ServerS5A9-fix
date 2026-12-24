@@ -88,7 +88,10 @@ internal static class MachineCharacterScoreTests
             async Task Send(string text) { f.Clock.Advance(1); await commands.DispatchAsync(context, new(1, (ushort)CmdPacketType.SEND_MESSAGE, Body(text))); await sender.DrainAsync(); }
             await Send("#cp-score/1 bad"); That(frames == 0 && calculations == 0 && delivery.Count == 0, "坏nonce不广播不计算");
             await Send("#cp-score/1 " + Nonce); That(frames == 1 && calculations == 1 && delivery.Count == 0, "真实Handler机器只查本人");
-            await Send("#战力"); That(frames == 1 && calculations == 1, "人与机器共用5秒限频");
+            await Send("#战力"); That(frames == 1 && calculations == 1, "机器刚查询后人类 #战力 仍受 5 秒冷却");
+            f.Clock.Advance(1);
+            await Send("#cp-score/1 " + Nonce); That(frames == 2 && calculations == 2, "机器查询短冷却：1 秒后可再次刷新");
+            await Send("#战力"); That(frames == 2 && calculations == 2, "机器刷新不放开人类 #战力 的 5 秒冷却");
             await Send("#cp-score/1x"); That(delivery.Count == 1, "相似前缀正常广播");
             f.Clock.Advance(5);
             var expired = new SelfCharacterScoreProjection(snapshot => { f.Clock.Advance(10); return f.Calculate(snapshot); }, _ => null);
