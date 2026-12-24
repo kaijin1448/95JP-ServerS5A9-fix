@@ -682,7 +682,7 @@ internal sealed partial class QuestQuickClearPlan
     static bool SkipAreaDecoration(QuestField field) => field.Children.IsEmpty && field.Name switch
     {
         "mail time" => field.Values is [{ Type:0,Text:null,Value:>=0 }],
-        "mail title" or "mail contents" => field.Values is [{ Type:6,Text:not null }],
+        "mail title" or "mail contents" => field.Values is [{ Type:6 or 8,Text:not null }],
         "npc visivility not revert" or "episode town use" => field.Values.IsEmpty,
         "synchronization account quest" => field.Values is [{ Type:0,Text:null,Value:0 or 1 }],
         "first exposed by npc" => field.Values is [{ Type:0,Text:null,Value:0 or 1 }],

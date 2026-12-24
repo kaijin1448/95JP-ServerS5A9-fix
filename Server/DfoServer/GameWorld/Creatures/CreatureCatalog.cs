@@ -44,7 +44,7 @@ internal sealed class CreatureCatalog
     public bool Available => thresholds.Length != 0 && species.Count != 0;
 
     public CreatureCatalog(PvfArchive archive, IReadOnlyDictionary<int, string> equipment, IReadOnlyDictionary<int, string> stackable)
-        : this(archive.ReadText, path => CreatureFile.Parse(archive.ReadTokens(path), archive.ResolveString), equipment, stackable,
+        : this(archive.ReadText, path => CreatureFile.Parse(archive.ReadTokens(path), archive.ResolveString, archive.ResolveTokenString), equipment, stackable,
             archive.Contains("creature/creature.lst") ? PvfScript.List(archive.ReadText("creature/creature.lst")) : new Dictionary<int, string>(),
             archive.Contains("creature/exptable.tbl") ? archive.ReadText("creature/exptable.tbl") : null) { }
 

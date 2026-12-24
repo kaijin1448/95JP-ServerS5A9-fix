@@ -362,6 +362,7 @@ internal static class SelfTestRunner
         QuestAntonUnlockTests.RunCore();
         QuestStagePolicyTests.RunCore();
         QuestCatalogTests.RunCore();
+        PvfLocalizationTests.RunCore();
         QuestHuntProgressTests.Run();
         QuestAutoDailyTests.RunCore();
         EpicProductionTests.RunCore();
