@@ -86,6 +86,7 @@ internal sealed class InventoryAvatarPackageService(ItemCatalog items, AvatarPac
     }
 
     internal static bool SourceEligible(Character character, InventoryItem source, ItemTemplate template) =>
+        !RetiredResourceItems.ForbidsBoxUse(source.Core.ItemId) &&
         template.Id == source.Core.ItemId && template.Kind == source.Core.Kind && template.AllowsActivation(character.Level, character.Job) &&
         InventoryMoveService.RequiredSkillSatisfied(character, template);
 

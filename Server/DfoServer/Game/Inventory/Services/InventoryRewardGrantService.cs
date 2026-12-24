@@ -61,6 +61,8 @@ internal static class InventoryRewardGrantService
 
     internal static void ValidateCreationArguments(ItemTemplate template, int count = 1, byte upgrade = 0, byte refinement = 0, int? quality = null)
     {
+        if (template.IsGrantForbidden)
+            throw new InvalidDataException("该物品不可发放: " + template.Id);
         if (count <= 0 || count > template.StackLimit || template.Kind is (ItemKind.Equipment or ItemKind.Avatar or ItemKind.Creature or ItemKind.CreatureEquipment or ItemKind.GuildMedal or ItemKind.Talisman) && count != 1)
             throw new InvalidDataException("无效发放数量");
         if (upgrade > MaximumUpgrade(template) || refinement > 127 || template.Kind != ItemKind.Equipment && refinement != 0)
@@ -73,6 +75,7 @@ internal static class InventoryRewardGrantService
     // 数量是整笔发放量；统一放置器可拆堆并逐件创建装备，不把总量误当单个Core.Count。
     internal static ushort? GrantDefinitionError(ItemTemplate template, InventoryReward reward, bool createsInstance = true)
     {
+        if (template.IsGrantForbidden) return 19;
         if (reward.Count <= 0 || reward.Upgrade > MaximumUpgrade(template) || reward.Refinement > 127) return 1;
         if (createsInstance && (template.IsPremiumService || !template.Expiration.SupportsCreation)) return 19;
         if (template.Kind != ItemKind.Equipment && reward.Refinement != 0) return 1;
@@ -102,7 +105,7 @@ internal static class InventoryRewardGrantService
         foreach (var instance in instances)
         {
             var template = catalog.Get(instance.Core.ItemId);
-            if (!InventoryKindCompatibility.AcceptsKind(instance.Core.Kind, template) ||
+            if (template.IsGrantForbidden || !InventoryKindCompatibility.AcceptsKind(instance.Core.Kind, template) ||
                 instance.Core.Count <= 0 || instance.Core.Count > template.StackLimit ||
                 instance.IsExpired(nowSeconds))
                 throw new InvalidDataException("无效预冻结奖励实例: " + instance.Core.ItemId);
@@ -134,6 +137,7 @@ internal static class InventoryRewardGrantService
         for (int rewardIndex = 0; rewardIndex < rewards.Count; rewardIndex++)
         {
             var reward = rewards[rewardIndex];
+            if (ItemTemplate.IsGrantForbiddenId(reward.ItemId)) return InventoryResult.Reject(19);
             // 满额不渝之咏保留数量 0 的牌面行，不因此拒绝同批的其他奖励。
             if (raidReward && reward.ItemId == RaidSongQuota.ItemId && reward.Count == 0) continue;
             if (reward.Count <= 0 || reward.Upgrade > 31 || reward.Refinement > 127 ||
@@ -284,7 +288,7 @@ internal static class InventoryRewardGrantService
         ArgumentNullException.ThrowIfNull(template);
         ArgumentNullException.ThrowIfNull(pieces);
         bool legacyRune = core.Kind == ItemKind.Consumable && template.Kind == ItemKind.Rune;
-        if (core.ItemId != template.Id || !InventoryKindCompatibility.AcceptsKind(core.Kind, template))
+        if (template.IsGrantForbidden || core.ItemId != template.Id || !InventoryKindCompatibility.AcceptsKind(core.Kind, template))
             return InventoryResult.Reject();
         core = InventoryKindCompatibility.Normalize(core, template);
         if (
@@ -335,6 +339,8 @@ internal static class InventoryRewardGrantService
         var now = utcNow ?? DateTimeOffset.UtcNow;
         foreach (var reward in rewards)
         {
+            // 退役道具可能已不在资源表，先按编号拒绝。
+            if (ItemTemplate.IsGrantForbiddenId(reward.ItemId)) return InventoryResult.Reject(19);
             if (reward.Count <= 0 || reward.Upgrade != 0 || reward.Refinement != 0 || reward.EnchantUpgrade != 0 ||
                 CurrencyWallet.RewardKind(reward.ItemId) is not null)
                 return InventoryResult.Reject();
@@ -529,6 +535,8 @@ internal static class InventoryRewardGrantService
 
     public static InventoryItem CreateItem(ItemTemplate template, InventorySlot position, ItemCore core)
     {
+        if (template.IsGrantForbidden)
+            throw new InvalidDataException("该物品不可发放: " + template.Id);
         if (core.ItemId != template.Id || core.Kind != template.Kind)
             throw new InvalidDataException("创建模板与核心不一致");
         var item = new InventoryItem(0, position, core);

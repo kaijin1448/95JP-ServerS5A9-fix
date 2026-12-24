@@ -1,4 +1,6 @@
+using System.Buffers.Binary;
 using System.Security.Cryptography;
+using DfoServer.Game.Skills;
 using System.Collections.Immutable;
 using DfoServer.Game.Characters;
 using DfoServer.Game.Dungeons;
@@ -60,8 +62,54 @@ internal sealed partial class DungeonHandler(ServerLog log, DungeonCatalog dunge
                     ? party ? DungeonSelectionError.GroupMaterials : DungeonSelectionError.RequiredMaterials
                     : DungeonSelectionError.Silent;
 
+    static async Task<CommandResult> ReadSkillSwitchEntryAsync(GameConnectionContext context, Packet request)
+    {
+        if (request.Body.Length >= 36 && request.Body.AsSpan(0, 4).SequenceEqual("DSR1"u8))
+        {
+            RememberPreparedSkillSwitch(context, request.Body);
+            return CommandResult.Handled;
+        }
+        if (request.Body.Length != 14) return CommandResult.Handled;
+        bool version2 = request.Body.AsSpan(0, 4).SequenceEqual("DSW2"u8);
+        if (!version2 && !request.Body.AsSpan(0, 4).SequenceEqual("DSW1"u8))
+            return CommandResult.Handled;
+
+        ushort characterId = BinaryPrimitives.ReadUInt16LittleEndian(request.Body.AsSpan(4));
+        ulong requestNonce = BinaryPrimitives.ReadUInt64LittleEndian(request.Body.AsSpan(6));
+        if (requestNonce == 0) return CommandResult.Handled;
+
+        var snapshots = context.Session.ReadDungeonSkillSwitchInputs(characterId);
+        if (snapshots.Primary is { } primary) await Publish(primary, standby: false);
+        if (snapshots.Standby is { } substitute) await Publish(substitute, standby: true);
+        return CommandResult.Handled;
+
+        Task Publish(DungeonSkillSwitchInput input, bool standby) =>
+            context.Sender.Send(0, SkillSwitchInventoryPackets.DungeonEntryOpcode,
+                SkillSwitchInventoryPackets.DungeonEntry(input, requestNonce, version2), "dungeon_skill_switch_entry", () =>
+                {
+                    var current = context.Session.ReadDungeonSkillSwitchInputs(characterId);
+                    return ReferenceEquals(standby ? current.Standby : current.Primary, input);
+                });
+    }
+
+    static void RememberPreparedSkillSwitch(GameConnectionContext context, ReadOnlySpan<byte> body)
+    {
+        if (body.Length > 28 + DungeonSkillSwitchInput.MaximumResultBytes) return;
+        ushort owner = BinaryPrimitives.ReadUInt16LittleEndian(body[4..]);
+        ushort character = BinaryPrimitives.ReadUInt16LittleEndian(body[6..]);
+        var instance = new Guid(body[8..24]);
+        ushort skill = BinaryPrimitives.ReadUInt16LittleEndian(body[24..]);
+        if (BinaryPrimitives.ReadUInt16LittleEndian(body[26..]) != 0) return;
+
+        var inputs = context.Session.ReadDungeonSkillSwitchInputs(owner);
+        var input = inputs.Primary?.CharacterId == character ? inputs.Primary : inputs.Standby;
+        if (input is not null && input.CharacterId == character && input.SkillId == skill && input.InstanceId == instance)
+            input.TryRememberPreparedResult(body[28..]);
+    }
+
     public void Register(GameCommandRegistry commands)
     {
+        commands.RegisterPrivate(SkillSwitchInventoryPackets.DungeonEntryOpcode, ReadSkillSwitchEntryAsync, nameof(DungeonHandler));
         commands.RegisterPrivate(FiendwarKeyLeaseRequests.Opcode, FiendwarKeysAsync, nameof(DungeonHandler),
             sharedGate: static (context, _) => context.Session.CurrentParty?.Invoke()?.Commands);
         commands.Register(CmdPacketType.FIEND_WAR_BOSS_PROC, FiendwarBossAsync, nameof(DungeonHandler), UserStateRequirement.DungeonContext);

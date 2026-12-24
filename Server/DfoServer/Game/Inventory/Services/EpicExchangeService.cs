@@ -117,7 +117,7 @@ internal sealed class EpicExchangeService(EpicExchangeCatalog catalog, ItemCatal
             return InventoryResult.Reject(4);
         }
         // 同编号也放行：客户端把它当作同稀有度装备的一种，换回同名即重掷品级。
-        if (target.Kind != ItemKind.Equipment || target.Rarity != sourceRarity)
+        if (target.Kind != ItemKind.Equipment || target.Rarity != sourceRarity || target.IsGrantForbidden)
             return InventoryResult.Reject(4);
 
         var now = utcNow ?? DateTimeOffset.UtcNow;

@@ -57,6 +57,8 @@ internal sealed class MailboxService(IMailboxStore store, ItemCatalog items, Gol
         var seen = new HashSet<InventorySlot>();
         foreach (var input in request.Items)
         {
+            if (ItemTemplate.IsGrantForbiddenId(input.ItemId))
+                return MailboxError.InvalidAttachment;
             // 原生02DFF2C0把来源容器号直接保存到附件Type，02DFFC20原样发送。
             InventoryListType? list = input.Type switch
             {
@@ -130,6 +132,7 @@ internal sealed class MailboxService(IMailboxStore store, ItemCatalog items, Gol
 
     public static MailboxError TransferError(InventoryItem item, ItemTemplate template, bool sameAccount, long now)
     {
+        if (template.IsGrantForbidden) return MailboxError.InvalidAttachment;
         if (item.Core.SortLockFlag != 0 || item.Core.EquipmentLockId != 0)
             return MailboxError.LockedItem;
         if (item.IsExpired(now))
@@ -278,6 +281,8 @@ internal sealed class MailboxService(IMailboxStore store, ItemCatalog items, Gol
             return MailboxResult.Reject(MailboxError.InvalidRequest);
         foreach (var item in delivery.Items)
         {
+            if (ItemTemplate.IsGrantForbiddenId(item.Core.ItemId))
+                return MailboxResult.Reject(MailboxError.InvalidAttachment);
             if (item.IsExpired(delivery.Created))
                 return MailboxResult.Reject(MailboxError.ExpiredItem);
             var walletMaterial = AttachmentCurrency(item.Core.ItemId).HasValue;
@@ -286,7 +291,7 @@ internal sealed class MailboxService(IMailboxStore store, ItemCatalog items, Gol
                 return MailboxResult.Reject(MailboxError.InvalidAttachment);
             var template = items.Get(item.Core.ItemId);
             bool legacyRune = item.Core.Kind == ItemKind.Consumable && template.Kind == ItemKind.Rune;
-            if (!InventoryKindCompatibility.AcceptsKind(item.Core.Kind, template) || !walletMaterial && !legacyRune && item.Core.Count > template.StackLimit ||
+            if (template.IsGrantForbidden || !InventoryKindCompatibility.AcceptsKind(item.Core.Kind, template) || !walletMaterial && !legacyRune && item.Core.Count > template.StackLimit ||
                 walletMaterial && (template.Kind != ItemKind.Material || item.ExpireTime != 0))
                 return MailboxResult.Reject(MailboxError.InvalidAttachment);
         }

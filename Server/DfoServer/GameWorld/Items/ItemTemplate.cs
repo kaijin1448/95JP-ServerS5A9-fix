@@ -24,6 +24,8 @@ internal sealed record ItemTemplate(int Id, ItemKind Kind, byte EquipmentSlot, b
     ushort Durability, int StackLimit, int Weight, int Rarity, int Grade, string AttachType,
     ushort Jobs, ushort RequiredSkill, string Name, string StackableType = "")
 {
+    public bool IsGrantForbidden => IsGrantForbiddenId(Id);
+    public static bool IsGrantForbiddenId(int itemId) => RetiredResourceItems.ForbidsGrant(itemId);
     public int AntiEvil { get; init; }
     public bool UsableExpired { get; init; }
     public ImmutableArray<int> PartSetIds { get; init; } = [];

@@ -277,6 +277,8 @@ internal sealed partial class GameSession
         }
         installing.Run.FreezeFatigueAcceleration(PremiumPcRoom ? reservation.Charge.FatigueAccelerationPercent : 0);
         installing.Ground.PublishPassiveEntry();
+        long enteredAt = (timeProvider ?? TimeProvider.System).GetUtcNow().ToUnixTimeSeconds();
+        installing = installing with { SkillSwitchInput = CaptureDungeonSkillSwitchInput(committed, installing, enteredAt) };
         Selected = committed;
         if (installing.EvildomWarEntry is { } war)
             war.Charged = true;

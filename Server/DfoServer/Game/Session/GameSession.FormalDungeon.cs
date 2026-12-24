@@ -1,4 +1,5 @@
 using DfoServer.Game.Characters;
+using DfoServer.Game.Skills;
 using DfoServer.Game.Dungeons;
 using DfoServer.Game.Town;
 using DfoServer.GameWorld.Characters;
@@ -46,6 +47,8 @@ internal sealed partial class GameSession
         public HashSet<int> FreeTouchedNormalCooldowns { get; } = new();
         public HashSet<int> FreeTouchedNormalEffects { get; } = new();
         public BossSelectionBuff? BossSelectionBuff { get; init; }
+        public DungeonSkillSwitchInput? SkillSwitchInput { get; init; }
+        public DungeonSkillSwitchInput? StandbySkillSwitchInput { get; init; }
         public ImmutableArray<VariousBuffState> VariousBuffEntryEffects { get; init; } = [];
         public ImmutableArray<int> PendingVariousEffectApplications { get; set; } = [];
         public long DeathSerial { get; set; }
@@ -1388,7 +1391,15 @@ internal sealed partial class GameSession
         }
         installing.Run.FreezeFatigueAcceleration(PremiumPcRoom ? accelerationPercent : 0);
         Selected = committed;
-        installing = installing with { VariousBuffEntryEffects = variousEntry.Active };
+        long enteredAt = (timeProvider ?? TimeProvider.System).GetUtcNow().ToUnixTimeSeconds();
+        Character? standby = installing.TagEvildomEntry?.Admission.Standby ??
+            installing.ImperialArenaEntry?.Admission.Standby;
+        installing = installing with
+        {
+            VariousBuffEntryEffects = variousEntry.Active,
+            SkillSwitchInput = CaptureDungeonSkillSwitchInput(committed, installing, enteredAt),
+            StandbySkillSwitchInput = standby is null ? null : CaptureDungeonSkillSwitchInput(standby, installing, enteredAt)
+        };
         transientVariousBuffs = variousEntry.Transient;
 
         formalDungeon = installing;
@@ -2037,6 +2048,7 @@ internal sealed partial class GameSession
         var monsters = original with { Monsters = Array.AsReadOnly(original.Monsters.Where(monster => living.Contains(monster.ObjectKey)).ToArray()) };
         return new(Selected!, owner.Generation, SelectionEpoch, dungeon.Entry with { StartMap = snapshot.CurrentMap }, snapshot, monsters, dungeon.MapSeed)
         {
+            SkillSwitchInput = dungeon.SkillSwitchInput,
             RoomLoadingIdentity = snapshot.Phase == SinglePlayerDungeonPhase.Loading
                 ? snapshot.Identity : dungeon.Run.LastLoadingFact?.Identity,
             PassiveItems = dungeon.Ground.CurrentPassiveItems(),
@@ -2054,5 +2066,28 @@ internal sealed partial class GameSession
             Dazzlement = dungeon.Dazzlement,
             ClearTimeMilliseconds = dungeon.ClearTimeMilliseconds
         };
+    }
+
+    public (DungeonSkillSwitchInput? Primary, DungeonSkillSwitchInput? Standby) ReadDungeonSkillSwitchInputs(ushort characterId) =>
+        owner.Execute<(DungeonSkillSwitchInput? Primary, DungeonSkillSwitchInput? Standby)>(() =>
+        {
+            if (!Ready || Phase is not (SessionPhase.Loading or SessionPhase.Dungeon or SessionPhase.Settlement) ||
+                formalDungeon is not { } dungeon || Selected?.Id != characterId || dungeon.Entry.CharacterId != characterId ||
+                !IsCurrentRaidDungeon(dungeon.Entry))
+                return default;
+
+            // 双角色副本的备用输入直接取本次准入，调用方只提交当前登录角色。
+            Guid instance = dungeon.Run.Snapshot.Identity.InstanceId;
+            var primary = dungeon.SkillSwitchInput;
+            var standby = dungeon.StandbySkillSwitchInput;
+            return (primary?.InstanceId == instance && primary.CharacterId == characterId ? primary : null,
+                standby?.InstanceId == instance ? standby : null);
+        });
+
+    static DungeonSkillSwitchInput? CaptureDungeonSkillSwitchInput(Character character, FormalDungeon dungeon, long enteredAt)
+    {
+        // 职业体验使用临时角色技能与穿戴，不能把本体的登记绑定给体验角色。
+        if (dungeon.Entry.IsClassExperience) return null;
+        return DungeonSkillSwitchInput.Capture(character, dungeon.Run.Snapshot.Identity.InstanceId, enteredAt);
     }
 }

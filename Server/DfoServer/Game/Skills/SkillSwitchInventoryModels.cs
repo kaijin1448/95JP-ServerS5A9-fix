@@ -32,7 +32,18 @@ internal readonly record struct LocatedSkillSwitchItem(
     SkillSwitchItemBinding Binding,
     byte ListType,
     ushort Slot,
-    InventoryItem Item);
+    InventoryItem Item)
+{
+    public bool CanRestoreFromCharacterInfo => Item.Position.List switch
+    {
+        InventoryListType.Main => true,
+        InventoryListType.Avatar => Binding.EquipmentPart <= 11 && Item.Avatar is not null,
+        InventoryListType.Equipment => Slot == Binding.EquipmentPart && (Binding.EquipmentPart > 11 || Item.Avatar is not null),
+        InventoryListType.Pet => Binding.EquipmentPart is >= 26 and <= 29,
+        InventoryListType.GuildMedal => Binding.EquipmentPart == 32,
+        _ => false
+    };
+}
 
 internal sealed record SkillSwitchInventoryState(ushort SkillId, ImmutableArray<SkillSwitchItemBinding> Items)
 {

@@ -453,6 +453,7 @@ internal sealed partial class InventoryCashShopService(ItemCatalog catalog, Cash
 
         bool AllowsReward(int itemId)
         {
+            if (ItemTemplate.IsGrantForbiddenId(itemId)) return false;
             if (CurrencyWallet.RewardKind(itemId) is not null || pieces.ByPiece.ContainsKey(itemId)) return true;
             if (contracts?.Recognizes(itemId) == true) return contracts.TryAcquisitionContract(itemId, out _);
             try

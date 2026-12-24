@@ -5,6 +5,8 @@ namespace DfoServer.Network.Builders.Inventory;
 
 internal static class SkillSwitchInventoryPackets
 {
+    public const ushort DungeonEntryOpcode = 0x7FF5;
+
     public static byte[] Ack() => [];
 
     public static byte[] Delta(
@@ -68,7 +70,7 @@ internal static class SkillSwitchInventoryPackets
     {
         state.Validate();
         LocatedSkillSwitchItem[] located = state.Locate(inventory)
-            .Where(item => UserInfoItemValid(item))
+            .Where(item => item.CanRestoreFromCharacterInfo)
             .OrderBy(item => item.Binding.EquipmentPart).ToArray();
         writer.Write(state.SkillId);
         writer.Write(checked((byte)located.Length));
@@ -100,17 +102,67 @@ internal static class SkillSwitchInventoryPackets
         return item.Core;
     }
 
-    static bool UserInfoItemValid(LocatedSkillSwitchItem item)
+    // 此正文供副本内的登记计算读取，不走客户端库存安装或普通登记位置通知。
+    public static byte[] DungeonEntry(DungeonSkillSwitchInput input, ulong requestNonce, bool includePrepared = false)
     {
-        byte part = item.Binding.EquipmentPart;
-        return item.ListType switch
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        writer.Write(includePrepared ? "DSW2"u8 : "DSW1"u8);
+        writer.Write(input.CharacterId);
+        writer.Write(input.SkillId);
+        writer.Write(input.InstanceId.ToByteArray());
+        writer.Write(input.EnteredAt);
+        writer.Write(input.ExpertContractExpiresAt);
+        writer.Write(input.Job);
+        writer.Write(input.GrowType);
+        writer.Write(input.Level);
+        writer.Write(input.ActiveSkillContext);
+        writer.Write(input.EquipmentSlotFlags);
+        writer.Write(checked((byte)input.LearnedSkills.Length));
+        writer.Write(includePrepared ? (byte)0 : checked((byte)input.WornEquipment.Length));
+        writer.Write(includePrepared ? (byte)0 : checked((byte)input.RegisteredEquipment.Length));
+        writer.Write(includePrepared ? (byte)0 : checked((byte)input.QuickSlotEquipment.Length));
+        writer.Write(includePrepared ? (byte)0 : checked((byte)input.EquippedRunes.Length));
+        writer.Write(requestNonce);
+        foreach (var skill in input.LearnedSkills)
         {
-            0 => true,
-            1 => part <= 11 && item.Item.Avatar is not null,
-            3 => item.Slot == part && (part > 11 || item.Item.Avatar is not null),
-            7 => part is >= 26 and <= 29,
-            38 => part == 32,
-            _ => false
-        };
+            writer.Write(skill.Id);
+            writer.Write(skill.Level);
+        }
+        if (includePrepared)
+        {
+            if (input.ReadPreparedResult() is { } prepared) writer.Write(prepared);
+        }
+        else
+        {
+            // 旧客户端仍读取入场物品，由原协议保留其来源和附加数据。
+            foreach (var item in input.WornEquipment)
+                WriteDungeonItem(writer, item, checked((byte)item.Position.Index));
+            foreach (var entry in input.RegisteredEquipment)
+                WriteDungeonItem(writer, entry.Item, entry.Binding.EquipmentPart);
+            foreach (var item in input.QuickSlotEquipment)
+                WriteDungeonItem(writer, item, checked((byte)item.Position.Index));
+            foreach (var item in input.EquippedRunes)
+                WriteDungeonItem(writer, item, checked((byte)item.Position.Index));
+        }
+        return stream.ToArray();
+    }
+
+    static void WriteDungeonItem(BinaryWriter writer, InventoryItem item, byte part)
+    {
+        writer.Write(part);
+        writer.Write((byte)item.Position.List);
+        writer.Write(item.Uid);
+        writer.Write(item.Avatar is not null);
+        // 快照只创建施放用的临时物品。服务端已经按入场时刻确定资格，临时副本整个实例有效。
+        var source = item.Core with { ExpireTime = 0 };
+        if (item.Avatar is not null) source = source with { Value = 0 };
+        if (item.Creature is not null) source = source with { Marker16 = 0 };
+        ItemListProtocolWriter.Write(writer, item.Position.Index, source);
+        if (item.Avatar is { } avatar)
+        {
+            ItemListProtocolWriter.WriteAvatarSockets(writer, avatar);
+            ItemListProtocolWriter.WriteAvatarColors(writer, avatar);
+        }
     }
 }

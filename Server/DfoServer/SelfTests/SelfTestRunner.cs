@@ -247,6 +247,7 @@ internal static class SelfTestRunner
         DisjointSpecialTests.RunCore();
         PlayerDisjointTests.RunCore();
         SkillSwitchInventoryTests.RunCore();
+        Testing.InternalAvatarDisplayTests.RunCore();
         FrameCrcTests.Run();
         await NativeFrameTests.RunAsync();
         await NativeChannelTests.RunAsync();
