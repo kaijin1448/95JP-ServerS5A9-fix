@@ -986,6 +986,10 @@ internal static class ServerRuntime
         // 434整队移动需要把每条连接的旅行发布入口绑回协议层；与GuildTeleportHandler一样在模块数组外持有同一实例。
         var teleportHandler = new TeleportHandler(new Game.Town.TeleportService(towns, itemResources.Teleports, itemResources.Items.Get, clock,
             options.TeleportPotionGates, guildParameters.TeleportCost, privilege: itemResources.PrivilegeServices), projection, inventoryProjection, presence, log, guildTeleportHandler);
+        var selfScore = new SelfCharacterScoreProjection(new Game.Characters.CharacterInvestmentService(itemResources.Items,
+            itemResources.CharacterInvestmentMetadata, itemResources.CollectBoxes, itemResources.RandomOptions),
+            new Game.Characters.CombatPowerService(itemResources.Items, itemResources.CharacterInvestmentMetadata,
+                stats, characters, itemResources.CollectBoxes));
         IGameCommandModule[] modules =
         [
             new SessionHandler(projection, log),
@@ -1034,7 +1038,7 @@ internal static class ServerRuntime
             new EpicProductionHandler(epicProduction,epicAbilities,epicPolicy,itemResources.Items,itemResources.GoldLimits,itemResources.EpicPieces,
                 epicProductionProjection,inventoryProjection,clock),
             new InventoryHandler(new InventoryService(itemResources.Items, itemResources.GoldLimits, itemResources.EpicPieces, itemResources.Contracts, clock), inventoryProjection, log, tradeHandler,
-                knightShields),
+                knightShields, selfScore),
             new CubeContractHandler(new CubeContractService(itemResources.Contracts), inventoryProjection, log, clock),
             new ConsumableUseHandler(new InventoryConsumableUseService(itemResources.RecoveryConsumables, clock), log, tutorials, itemResources.Items, inventoryProjection,
                 new InventoryPremiumContractUseService(itemResources.Items, itemResources.Contracts, clock), creatures, creatureProjection, projection,
@@ -1198,10 +1202,7 @@ internal static class ServerRuntime
             // 成员/目标查询走只读存储合同（repository），在线定位与投递走 OnlineSessionDirectory，不另建在线状态。
             new ChatHandler(new Game.Chat.ChatService(repository, new Game.Chat.ChatDelivery(online), repository), inventoryProjection, log,
                 new Game.Chat.NamedWhisperService(online, repository), guildContribution,
-                new SelfCharacterScoreProjection(new Game.Characters.CharacterInvestmentService(itemResources.Items,
-                    itemResources.CharacterInvestmentMetadata, itemResources.CollectBoxes, itemResources.RandomOptions),
-                    new Game.Characters.CombatPowerService(itemResources.Items, itemResources.CharacterInvestmentMetadata,
-                        stats, characters, itemResources.CollectBoxes)), chatEmoticons,
+                selfScore, chatEmoticons,
                 promotionPage: promotionPage, learning: learning)
 #if DEBUG
                 { DebugDungeonKill = dungeon is DungeonHandler killHandler ? killHandler.DebugKillAsync : null }

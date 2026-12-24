@@ -31,6 +31,10 @@ internal sealed class SelfCharacterScoreProjection(
         send.Text.Length == MachineCommand.Length + 33 && send.Text[MachineCommand.Length] == ' ' &&
         MachineCharacterScorePackets.Nonce(send.Text[(MachineCommand.Length + 1)..]) ? send.Text[(MachineCommand.Length + 1)..] : null;
 
+    // 库存/装备提交后的主动刷新：用 2r 前缀合成 nonce 走同一条机器返回管线（不依赖客户端轮询时刻）。
+    public string Push(GameConnectionContext context) =>
+        Query(context, MachineCharacterScorePackets.CombatReworkNoncePrefix + Guid.NewGuid().ToString("N")[8..], 2);
+
     public string Query(GameConnectionContext context, string? nonce = null, int machineVersion = 1)
     {
         if (machineVersion == 2 && (nonce is null || combat is null)) return "unavailable";

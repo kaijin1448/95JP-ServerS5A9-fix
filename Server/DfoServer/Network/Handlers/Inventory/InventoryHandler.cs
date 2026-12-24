@@ -9,7 +9,8 @@ using DfoServer.Network.Protocol;
 namespace DfoServer.Network.Handlers.Inventory;
 
 internal sealed partial class InventoryHandler(InventoryService inventory, InventoryProjection projection,
-    ServerLog? log = null, TradeHandler? trade = null, InventoryKnightShieldService? knightShields = null) : IGameCommandModule
+    ServerLog? log = null, TradeHandler? trade = null, InventoryKnightShieldService? knightShields = null,
+    DfoServer.Network.Projection.SelfCharacterScoreProjection? selfScore = null) : IGameCommandModule
 {
     public void Register(GameCommandRegistry commands)
     {
@@ -91,6 +92,8 @@ internal sealed partial class InventoryHandler(InventoryService inventory, Inven
         await projection.RefreshAsync(context, result, acknowledgedSlots, silentMoveList: silentMoveList,
             suppressMoveNoticeList: suppressMoveNoticeList, quietWholeList: wornMove,
             talismanGearMove: suppressTalismanNotice);
+        if (wornMove && result.Accepted && result.Receipt is not null)
+            selfScore?.Push(context);
         return CommandResult.Handled;
     }
 
