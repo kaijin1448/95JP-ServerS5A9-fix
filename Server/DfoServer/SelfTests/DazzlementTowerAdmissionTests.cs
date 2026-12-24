@@ -4,6 +4,7 @@ using DfoServer.Game.Auth;
 using DfoServer.Game.Characters;
 using DfoServer.Game.Dungeons;
 using DfoServer.GameWorld.Dungeons;
+using DfoServer.GameWorld.Items;
 using DfoServer.Network.Builders;
 using DfoServer.Persistence;
 using Microsoft.Data.Sqlite;
@@ -119,6 +120,24 @@ internal static class DazzlementTowerAdmissionTests
             "1592 C2S 33B 请求解析符合 ARAD.exe 006F6980");
         That(!DazzlementTowerPackets.TryParseClaimRequest(new byte[5], out _), "1592 非33B畸形载荷拒绝");
 
+        byte[] basicOnlyPayload = new byte[33];
+        basicOnlyPayload[0] = 4;
+        BitConverter.GetBytes(-1).CopyTo(basicOnlyPayload, 1);
+        BitConverter.GetBytes(10307465u).CopyTo(basicOnlyPayload, 5);
+        for (int slot = 1; slot <= 3; slot++)
+            BitConverter.GetBytes(-1).CopyTo(basicOnlyPayload, 1 + slot * 8);
+        That(DazzlementTowerPackets.TryParseClaimRequest(basicOnlyPayload, out var parsedBasicOnly) &&
+            !progress.TryPlanClaim(next, catalog, parsedBasicOnly, out _, out _, out _, out ushort basicOnlyErr) &&
+            basicOnlyErr == 19,
+            "有已解锁可选槽未领时，仅选0号位基础奖励须拒绝(错误19)并保留后续领取资格");
+
+        var legacyBasicClaimed = progress with { BasicRewardClaimed = true };
+        That(legacyBasicClaimed.TryPlanClaim(next, catalog, parsedClaim, out var legacyRecovered, out var legacyGrants, out var legacySlots, out _) &&
+            legacySlots.SequenceEqual([1, 2, 3]) && legacyGrants.Length == 3 &&
+            legacyGrants.All(row => row.ItemId != catalog.BasicRewardItemId) &&
+            legacyRecovered.Week == next.Week && legacyRecovered.ClearedFloors == 0 && !legacyRecovered.HasUnclaimedUnlockedReward,
+            "旧档BasicRewardClaimed已置位但可选槽未领时，选中全部可选槽可幂等跳过0号位完成回收并恢复本周入场");
+
         That(progress.TryPlanClaim(next, catalog, parsedClaim, out var claimedProgress, out var grants, out var claimedSlots, out _) &&
             claimedSlots.SequenceEqual([0, 1, 2, 3]) &&
             grants.Length == 4 && grants[0] == (10307465, 35) &&
@@ -197,6 +216,31 @@ internal static class DazzlementTowerAdmissionTests
             var stale = Charge(character, later);
             Reject<InvalidOperationException>(() => repo.CommitDungeonEntry(owner, character, 502, stale),
                 "旧周准备结果不能复活旧绑定或清理新周名单");
+            var claimant = characters[1];
+            Sql($"""
+                UPDATE character_dazzlement_tower_progress SET cleared_floors={progress.ClearedFloors},
+                    basic_reward_count={progress.BasicRewardCount},slots_json='{System.Text.Json.JsonSerializer.Serialize(progress.Slots)}',
+                    stash_json='{System.Text.Json.JsonSerializer.Serialize(progress.Stash)}' WHERE character_id={claimant.Id};
+                INSERT INTO character_active_main_quests(character_id,slot,quest_id,acceptance_id,condition_state)
+                    VALUES({claimant.Id},0,6403,'{Guid.NewGuid():N}',1);
+                """);
+            claimant = repo.LoadCharacter(owner, claimant.Slot);
+            var items = new ItemCatalog(null!, new Dictionary<int, string>(), new Dictionary<int, string>(), 0);
+            items.PrefillTemplates(parsedClaim.ToDictionary(row => row.ItemId, row =>
+                new ItemTemplate(row.ItemId, ItemKind.Material, 0, 1, 0, 999, 0, 0, 0, "[free]", 0, 0, "眩惑奖励")));
+            var limits = new GoldLimitCatalog("[gold limit from level]\n0 400000000\n[/gold limit from level]");
+            var pieces = new EpicPieceCatalog("[piece list]\n60000 70001\n[/piece list]");
+            DazzlementClaimResult Claim(IReadOnlyList<DazzlementRewardSelection> selection) =>
+                repo.ClaimDazzlementTowerRewards(owner, claimant, next, catalog, selection, items, limits, pieces, boundary);
+            That(Claim(parsedBasicOnly) is { Accepted: false, Error: 19 } &&
+                repo.LoadCharacter(owner, claimant.Slot).ActiveMainQuests.Single().ConditionState == 1 &&
+                repo.LoadDazzlementTowerProgress(owner, claimant.Id) == progress, "拒绝单领不改进度或6403条件");
+            var paid = Claim(parsedClaim);
+            That(paid.Accepted && paid.ClaimedSlots.SequenceEqual([0, 1, 2, 3]) &&
+                repo.LoadCharacter(owner, claimant.Slot).ActiveMainQuests.Single() is { QuestId: 6403, ConditionState: 0 },
+                "实际发奖与6403条件归零同事务落库");
+            claimant = paid.Character;
+            That(Claim(parsedClaim) is { Accepted: false, Error: 19 }, "跨周结算完成后重放不能重复发奖");
             DatabaseSchemaTests.RewindRaidLifecycle(path);
             // 眩惑账本在本线为 v107（公会及其余新增迁移已接在 120-143），回退点相应改为 v106。
             DatabaseSchemaTests.RemoveEmptyAuctionGoldFixtureSchema(path);

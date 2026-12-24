@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using DfoServer.Game.Accounts;
 using DfoServer.Game.Characters;
+using DfoServer.Game.Dungeons;
 using DfoServer.Game.Skills;
 using DfoServer.Persistence;
 using static DfoServer.Testing.TestCheck;
@@ -23,16 +24,27 @@ internal static partial class FormalDungeonTcpTests
         var position = new DfoServer.GameWorld.Towns.Location(area.Town, area.Area,
             checked((ushort)(bounds.X + bounds.Width / 2)), checked((ushort)(bounds.Y + bounds.Height / 2)));
         Character created;
+        var catalog = resources.Dungeons.DazzlementTower;
+        var unlock = catalog.OpenRewardSlots.OrderBy(row => row.Key).First();
+        var period = DazzlementTowerAdmission.At(clock.GetUtcNow());
         using (var owner = new AccountOwners().Acquire(fixture.Options.DevelopmentAccount, () => { }))
         {
             var candidate = CharacterCreation.Prepare("DazzleTcp", resources.Characters.Get(0), position, position, resources.Learning.Get);
             created = new CharacterRepository(fixture.Database).Create(owner, candidate with
             {
                 Level = 95, AcceptedStoryLevel = 95, CompletedQuests = done,
+                ActiveMainQuests = [new(0, 6402, 1) { AcceptanceId = Guid.NewGuid() }, new(1, 6403, 1) { AcceptanceId = Guid.NewGuid() }],
                 InitialLearning = SkillPointLedger.Synchronize(0, 0, 95, candidate.InitialLearning with
                     { Experience = resources.Growth.GetLevelStartExperience(95) }, resources.Learning)
             });
         }
+        // 直接准备到资源表首个开槽层之前，不依赖固定层数或连续七天通关。
+        fixture.Sql("""
+            INSERT INTO character_dazzlement_tower_progress(character_id,account,week,cleared_floors,
+                basic_reward_count,basic_reward_claimed,slots_json,stash_json)
+            VALUES($p0,$p1,$p2,$p3,0,0,$p4,'[]')
+            """, created.Id, fixture.Options.DevelopmentAccount, period.Week, unlock.Key - 1,
+            System.Text.Json.JsonSerializer.Serialize(DazzlementTowerProgress.Initial(period.Week).Slots));
         using (var peer = Open(fixture))
         {
             peer.Select(created.Slot, prepared: true, resumeTown: true, room: false);
@@ -70,6 +82,7 @@ internal static partial class FormalDungeonTcpTests
             Drain(peer);
             That(fixture.Query("SELECT count(*) FROM character_dungeon_settlement_receipts WHERE character_id=$p0 AND dungeon_id=7601", created.Id) is [[1L]],
                 "真实TCP清图及46结算仍完成，不以提前拒绝代替通关");
+            That(QuestState(6402) == 0 && QuestState(6403) == 1, "首次解锁选择槽只将6402条件落库归零");
             ReturnTown(peer);
             SelectTowerMap(peer);
             That(peer.DazzlementBindings[0] == 1, "通关回城后名单包含当前角色，供原生绑定确认判定使用");
@@ -87,14 +100,45 @@ internal static partial class FormalDungeonTcpTests
             SelectTowerMap(peer); Reject(peer);
             That(Attempts() == 1 && Bindings() == 1, "重连仍拒绝当天重入，未另开实例或重复绑定");
             await ResetAt(DateTimeOffset.Parse("2026-10-27T06:00:00+08:00"));
-            SelectTowerMap(peer); Enter(peer); Load(peer); ReturnTown(peer);
-            That(Attempts() == 2 && Bindings() == 1, "次日06:00允许原绑定角色进入，未消耗新绑定名额");
+            if (unlock.Key < catalog.MaxLayer)
+            {
+                SelectTowerMap(peer); Enter(peer); Load(peer); ReturnTown(peer);
+                That(Attempts() == 2 && Bindings() == 1, "次日06:00允许原绑定角色进入，未消耗新绑定名额");
+            }
             SelectTowerMap(peer); Reject(peer);
             await ResetAt(DateTimeOffset.Parse("2026-10-29T06:00:00+08:00"));
             SelectTowerMap(peer);
             That(peer.DazzlementBindings is [0], "周四边界的选图不回放旧周名单");
+            byte[] claim = new byte[33];
+            claim[0] = 4;
+            for (int slot = 0; slot < 4; slot++) BinaryPrimitives.WriteInt32LittleEndian(claim.AsSpan(1 + slot * 8), -1);
+            BinaryPrimitives.WriteInt32LittleEndian(claim.AsSpan(5), catalog.BasicRewardItemId);
+            peer.Send(1592, claim);
+            peer.Expect(1, 1592, [0, 19, 0]);
+            That(QuestState(6403) == 1, "拒绝单领基础奖励时6403不推进");
+            var stash = (string)fixture.Query("SELECT stash_json FROM character_dazzlement_tower_progress WHERE character_id=$p0", created.Id).Single()[0];
+            var entries = System.Text.Json.JsonSerializer.Deserialize<DazzlementStashEntry[]>(stash)!;
+            int index = Array.FindIndex(entries, row => !row.IsEmpty);
+            That(index >= 0, "开槽层实际掉落可领取的储物箱奖励");
+            BinaryPrimitives.WriteInt32LittleEndian(claim.AsSpan(1 + unlock.Value * 8), index);
+            BinaryPrimitives.WriteInt32LittleEndian(claim.AsSpan(5 + unlock.Value * 8), entries[index].ItemId);
+            peer.Send(1592, claim);
+            bool received = false;
+            for (int i = 0; i < 40; i++)
+            {
+                var packet = peer.Read();
+                if (packet is { Kind: 0, Opcode: 1608 }) peer.ExpectDazzlementBindings(packet);
+                if (packet is not { Kind: 1, Opcode: 1592 }) continue;
+                Bytes(packet.Body, [1], "跨周完整领奖成功");
+                received = true;
+                break;
+            }
+            That(received && QuestState(6403) == 0, "成功领奖后6403条件落库归零");
+            peer.Send(1592, claim);
+            peer.Expect(1, 1592, [0, 19, 0]);
+            long beforeEntry = Attempts();
             Enter(peer); Load(peer); ReturnTown(peer);
-            That(Attempts() == 3 && Bindings() == 1, "新周首次入场原子替换旧绑定周期");
+            That(Attempts() == beforeEntry + 1 && Bindings() == 1, "新周首次入场原子替换旧绑定周期");
 
             async Task ResetAt(DateTimeOffset at)
             {
@@ -128,6 +172,7 @@ internal static partial class FormalDungeonTcpTests
         }
         await clock.WaitForOneShotTimersAsync(0);
 
+        long QuestState(int id) => (long)fixture.Query("SELECT condition_state FROM character_active_main_quests WHERE character_id=$p0 AND quest_id=$p1", created.Id, id).Single()[0];
         long Attempts() => (long)fixture.Query("SELECT last_attempt FROM character_dungeon_state WHERE character_id=$p0", created.Id).Single()[0];
         long Bindings() => (long)fixture.Query("SELECT count(*) FROM account_dazzlement_tower_bindings").Single()[0];
         byte[] Request() { byte[] body = new byte[25]; BinaryPrimitives.WriteUInt32LittleEndian(body, 7601); body[9] = 255; body[10] = 255; return body; }
