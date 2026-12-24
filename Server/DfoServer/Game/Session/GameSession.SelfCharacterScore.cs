@@ -4,7 +4,7 @@ internal sealed partial class GameSession
 {
     internal const int SelfScoreCooldownSeconds = 5;
     // 机器查询（#cp-score/N 带 nonce）供客户面板实时刷新，用短冷却；人类 `#战力` 仍 5 秒。
-    internal const int SelfScoreMachineCooldownMilliseconds = 500;
+    internal const int SelfScoreMachineCooldownMilliseconds = 100;
     long? selfScoreLastStarted;
     CharacterScoreNoticeCapture? selfScorePending;
 
