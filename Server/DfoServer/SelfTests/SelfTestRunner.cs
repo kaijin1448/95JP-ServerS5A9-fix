@@ -357,6 +357,7 @@ internal static class SelfTestRunner
         AdventureWeeklyTests.RunCore();
         AdventureProgressionTests.RunCore();
         QuestEligibilityTests.Run();
+        CharacterProgressResetTests.RunQuestAdd();
         QuestCashRewardTests.RunCore();
         QuestAntonUnlockTests.RunCore();
         QuestStagePolicyTests.RunCore();

@@ -31,6 +31,10 @@ internal static class WeeklyDungeonPolicy
 
     public static int? SlotOf(DungeonDefinition definition)
     {
+        // 剧情图（泰波尔斯单人剧情291100321、魔界大战前置剧情scenario/*）不计入正式周常面板次数。
+        if (definition.IsTayberrsStory ||
+            definition.Path.StartsWith("dungeon/kcontents2/theevildomwar/scenario/", StringComparison.OrdinalIgnoreCase))
+            return null;
         foreach (var (prefix, slot) in Contents)
             if (definition.Path.StartsWith(prefix, StringComparison.Ordinal)) return slot;
         return null;

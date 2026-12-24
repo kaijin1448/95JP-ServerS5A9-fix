@@ -128,7 +128,7 @@ internal static class GuildContributionTests
             {
                 DungeonState = CharacterDungeonState.NewOrdinary,
                 Inventory = new([new(0, new(InventoryListType.Main, 121),
-                    new(GuildContributionRules.CoinItemId, ItemKind.Material, 9900))])
+                    new(GuildContributionRules.CoinItemId, ItemKind.Material, 9700))])
             });
             Sql($"""
                 INSERT INTO guilds(guild_id,name,address,master_character_id,created_at_unix)
@@ -136,11 +136,28 @@ internal static class GuildContributionTests
                 INSERT INTO guild_members(guild_id,character_id,grade,joined_at_unix) VALUES(2,{capped.Id},1,1000)
                 """);
             var cappedActor = Identity(other, capped);
-            repository.ObserveGuildContribution(cappedActor, GuildContributionSource.Login, boundary - 100);
+            const int week = 7 * 86400;
+            That(repository.ObserveGuildContribution(cappedActor, GuildContributionSource.Chat, boundary - week - 100).Points == 50 &&
+                repository.ObserveGuildContribution(cappedActor, GuildContributionSource.Login, boundary - 100).Points == 100,
+                "两周分别积累50和100点贡献，各兑换300币");
+            var partial = repository.SettleGuildContribution(cappedActor, capped, boundary, (character, amount) =>
+            {
+                var stack = character.Inventory.Items.Single();
+                return new InventoryPlan(character.Inventory, character.Inventory with
+                {
+                    Items = [stack with { Core = stack.Core with { Value = stack.Core.Count + amount } }]
+                }, "guild_weekly_coins", new(character));
+            });
+            That(partial is { Success: true, Coins: 300, Character: not null } &&
+                partial.Character.Inventory.Find(new(InventoryListType.Main, 121))!.Core.Count == 10000 &&
+                Number($"SELECT count(*) FROM guild_contribution_settlements WHERE guild_id=2 AND week_start_unix={boundary - 2 * week} AND points=50 AND coins=300") == 1,
+                "两周合计超限时仅发放最旧周的币并写对应回执");
+            capped = partial.Character!;
             That(repository.SettleGuildContribution(cappedActor, capped, boundary, (_, _) => throw new InvalidOperationException()).Error == 22 &&
-                Number("SELECT count(*) FROM guild_contribution_settlements WHERE guild_id=2") == 0 &&
-                repository.List(other).Single(character => character.Id == capped.Id).Inventory.Find(new(InventoryListType.Main, 121))!.Core.Count == 9900,
-                "持有上限不足保留整周待结算资格，不吞币、不超发也不调用发币规划");
+                Number("SELECT count(*) FROM guild_contribution_settlements WHERE guild_id=2") == 1 &&
+                repository.List(other).Single(character => character.Id == capped.Id).Inventory.Find(new(InventoryListType.Main, 121))!.Core.Count == 10000 &&
+                Number($"SELECT sum(points) FROM guild_contribution_events WHERE guild_id=2 AND week_start_unix={boundary - week}") == 100,
+                "剩余一周仍待结算，容量不足返回22，不写新回执也不清积分");
             foreach (var (starting, offset) in new[] { (100, 1), (int.MaxValue - 100, 2), (int.MaxValue - 1, 3), (int.MaxValue, 4) })
             {
                 Sql($"UPDATE guild_members SET contribution={starting} WHERE character_id={capped.Id}");

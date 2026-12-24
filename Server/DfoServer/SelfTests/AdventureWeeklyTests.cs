@@ -79,8 +79,10 @@ internal static class AdventureWeeklyTests
             WeeklyDungeonPolicy.SlotOf(new DungeonDefinition(6, "dungeon/towers/towerofdazzlement/1.dgn", null, null, [], [])) == 6 &&
             WeeklyDungeonPolicy.SlotOf(new DungeonDefinition(7, "dungeon/kcontents2/theevildomwar/x.dgn", null, null, [], [])) == 7 &&
             WeeklyDungeonPolicy.SlotOf(new DungeonDefinition(8, "dungeon/guilddungeon/guildnomal1.dgn", null, null, [], [])) == 8 &&
-            WeeklyDungeonPolicy.SlotOf(new DungeonDefinition(9, "dungeon/assault/x.dgn", null, null, [], [])) is null,
-            "每周地下城列按PVF副本路径归属，普通副本与强袭不计入");
+            WeeklyDungeonPolicy.SlotOf(new DungeonDefinition(9, "dungeon/assault/x.dgn", null, null, [], [])) is null &&
+            WeeklyDungeonPolicy.SlotOf(new DungeonDefinition(291100321, "dungeon/legend/tayberrs/tayberrs_quest.dgn", null, null, [], [])) is null &&
+            WeeklyDungeonPolicy.SlotOf(new DungeonDefinition(11, "dungeon/kcontents2/theevildomwar/scenario/5406.dgn", null, null, [], [])) is null,
+            "每周地下城列按PVF副本路径归属，普通副本、强袭与剧情图不计入");
         var anchor = new DateTimeOffset(2018, 2, 22, 6, 0, 0, TimeSpan.FromHours(8));
         That(WeeklyDungeonPolicy.WeekKey(anchor) == 20180222 && WeeklyDungeonPolicy.WeekKey(anchor.AddDays(7)) == 20180301 &&
             WeeklyDungeonPolicy.WeekKey(anchor.AddDays(7).AddTicks(-1)) == 20180222 && WeeklyDungeonPolicy.WeekKey(anchor.AddDays(-1)) == 0 &&

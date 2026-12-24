@@ -9,6 +9,7 @@ using DfoServer.Game.Inventory.Services;
 using System.Collections.Immutable;
 using DfoServer.GameWorld.Characters;
 using DfoServer.GameWorld.Items;
+using DfoServer.GameWorld.Quests;
 using DfoServer.GameWorld.Towns;
 using DfoServer.Persistence;
 using DfoServer.Infrastructure;
@@ -20,6 +21,34 @@ namespace DfoServer;
 
 internal static class CharacterProgressResetTests
 {
+    public static void RunQuestAdd()
+    {
+        string root = Directory.CreateTempSubdirectory("S5A9-quest-add-").FullName;
+        try
+        {
+            string path = Path.Combine(root, "game.db");
+            using var owner = new AccountOwners().Acquire("gm-quest", () => { });
+            var legacy = new CharacterRepository(path);
+            var room = new Location(0, 0, 100, 100);
+            var role = legacy.Create(owner, new("SlotTest", room, room));
+            var edit = new CharacterProgressEdit(CharacterProgressField.QuestAdd, owner.Account, role.Name, 29002, 0)
+                { Quests = [29002, 29004] };
+            var old = legacy.UpdateProgress(owner, edit with { Quests = [29002] });
+            That(old.CompletedQuests.Contains(29002) && old.EquipmentSlotFlags == 0, "无任务目录时仅记录完成状态");
+
+            var catalog = new QuestCatalog(new[] { 0, 2 }.ToDictionary(index => 29002 + index, index =>
+                QuestEligibilityTests.Quest(29002 + index) with { RewardType = "[slot expansion]", Rewards = [new(0, index, null)] }));
+            var repository = new CharacterRepository(path, catalog);
+            var updated = repository.UpdateProgress(owner, edit);
+            That(updated.CompletedQuests.Contains(29004) && updated.EquipmentSlotFlags == 0x11 && updated.Revision == old.Revision + 1,
+                "批量补旧任务和新增任务合并解锁辅助装备、耳环，版本只递增一次");
+            var repeated = repository.UpdateProgress(owner, edit);
+            That(repeated.EquipmentSlotFlags == updated.EquipmentSlotFlags && repeated.Revision == updated.Revision,
+                "重复完成已解锁装备栏的任务不再递增版本");
+        }
+        finally { TestFiles.DeleteDirectory(root, true); }
+    }
+
     public static void Run(TownCatalog towns, PvfArchive pvf, CharacterCatalog characters, ItemResources resources)
     {
         int start = Count;
