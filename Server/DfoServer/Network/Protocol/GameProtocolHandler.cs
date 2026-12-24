@@ -399,6 +399,36 @@ internal sealed class GameProtocolHandler(ServerOptions options, LoginHandler lo
         long directoryEpoch = sender.Epoch;
         var directoryPhase = session.Phase;
         NativeChannel.Registration? nativeRegistration = null;
+        session.ReturnToSelectionGuardedRequested = async guard =>
+        {
+            DfoServer.Game.Trade.TradeParticipant? departedTrade;
+            DfoServer.Game.Trade.TradeView? departedTradeView;
+            ushort departedSocial;
+            await context.CommandGate.WaitAsync(connection.Stop);
+            try
+            {
+                if (!context.Owner.Execute(guard)) return false;
+                departedTrade = session.CapturePlayerTrade(requireEligible: false)?.Participant ?? tradeParticipant;
+                departedTradeView = departedTrade is { } existingTrade ? trade?.Find(existingTrade) : null;
+                departedSocial = context.Owner.Execute(() => session.Ready ? session.Selected?.Id ?? (ushort)0 : (ushort)0);
+                await projection.ReturnToSelectionAsync(context, guard);
+                if (!context.Owner.Execute(() => session.Selected is null && session.Phase == SessionPhase.Unselected))
+                    return false;
+            }
+            finally { context.CommandGate.Release(); }
+            if (departedTrade is { } tradeTarget && departedTradeView is { } tradeView)
+                trade?.Release(tradeTarget, tradeView);
+            if (strongwayMatching?.MatchFor(session) is { } previousStrongway && strongwayProjection is not null)
+                await strongwayProjection.TerminalAsync(previousStrongway);
+            strongwayMatching?.Detach(session, session.Ready ? session.SelectionEpoch : null);
+            await PartyDungeonProjection.DetachAsync(context);
+            parties?.Detach(session, session.Ready ? session.SelectionEpoch : null);
+            if (arena is not null) arena.Publish(await arena.DetachAsync(session));
+            if (departedSocial != 0) social?.PresenceChanged(departedSocial, login.Owner.Account, departed: true);
+            parties?.PresenceChanged();
+            arenaDirectory?.Request();
+            return true;
+        };
         try
         {
             online.Register(login.Owner, session);

@@ -26,6 +26,8 @@ internal interface IGmWebData
     GmWebCharacter[]? Characters(string account);
     // 经服务进程内的开发 GM 执行器运行一行命令（与 --gm-port 同一入口，在线角色走原 owner 的在线提交路径）。
     string Command(string line);
+    Task<object> ManageInventoryAsync(Infrastructure.GmInventoryChange change) =>
+        throw new InvalidOperationException("此服务未开放邮箱与背包管理动作");
     object ManageAccount(string operation, string account, string? password, long revision, bool? disabled) =>
         throw new InvalidOperationException("此服务未开放账号管理接口");
     object ReadCharacterProgress(string account, string name) => throw new InvalidOperationException("此服务未开放荣誉与决斗管理");
@@ -154,6 +156,7 @@ internal static partial class GmWebServer
         MapReads(app, data);
         MapWrites(app, data);
         MapOperations(app, data);
+        MapInventoryActions(app, data);
         MapCharacterOperations(app, data);
         MapQuestCareer(app, data);
         MapAvatar(app, data);

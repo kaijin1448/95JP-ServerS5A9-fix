@@ -173,10 +173,10 @@ internal sealed class MailboxService(IMailboxStore store, ItemCatalog items, Gol
 
     public MailboxResult Send(AccountOwners.Lease owner, Character character, MailboxSendPlan plan) => store.SendMail(owner, character, plan);
 
-    public MailboxError PlanClaim(AccountOwners.Lease owner, Character character, ImmutableArray<uint> ids, DateTimeOffset now, out MailboxClaimPlan? plan)
+    public MailboxError PlanClaim(AccountOwners.Lease owner, Character character, ImmutableArray<uint> ids, DateTimeOffset now, out MailboxClaimPlan? plan, bool allPending = false)
     {
         plan = null;
-        var claims = store.LoadMailClaims(owner, character.Id, ids, now.ToUnixTimeSeconds());
+        var claims = store.LoadMailClaims(owner, character.Id, ids, now.ToUnixTimeSeconds(), allPending);
         if (claims.Length != ids.Length)
             return MailboxError.MailMissing;
         var targets = ImmutableArray.CreateBuilder<MailboxClaim>();
@@ -270,6 +270,8 @@ internal sealed class MailboxService(IMailboxStore store, ItemCatalog items, Gol
     public MailboxResult Claim(AccountOwners.Lease owner, Character character, MailboxClaimPlan plan) => store.ClaimMail(owner, character, plan);
     // 只读查看：不触发过期清理，供开发GM在原 owner 内读取。
     public MailboxPage Inspect(AccountOwners.Lease owner, ushort characterId, DateTimeOffset now) => store.LoadMailbox(owner, characterId, now.ToUnixTimeSeconds());
+    public ImmutableArray<uint> PendingIds(AccountOwners.Lease owner, ushort characterId, DateTimeOffset now) =>
+        store.PendingMailIds(owner, characterId, now.ToUnixTimeSeconds());
     public MailboxResult ChangeState(AccountOwners.Lease owner, ushort characterId, ImmutableArray<uint> ids, ushort state, DateTimeOffset now, bool force = false) =>
         store.ChangeMailState(owner, characterId, ids, state, now.ToUnixTimeSeconds(), force);
     // GM 强制删除：跳过未领取资产/过期检查，附件直接销毁（审计 action=gm-delete）。

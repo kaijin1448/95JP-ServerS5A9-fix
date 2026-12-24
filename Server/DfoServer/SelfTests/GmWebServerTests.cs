@@ -12,6 +12,9 @@ internal static partial class GmWebServerTests
 {
     sealed class FakeData(string audit) : IGmWebData
     {
+        internal Func<Infrastructure.GmInventoryChange, Task<object>>? InventoryAction;
+        public Task<object> ManageInventoryAsync(Infrastructure.GmInventoryChange change) =>
+            (InventoryAction ?? throw new InvalidOperationException("适配未装配"))(change);
         internal readonly Infrastructure.MonsterAiConfiguration MonsterAi = new(Path.GetDirectoryName(audit)!);
         internal readonly Infrastructure.DungeonDropConfiguration DropControl = new(Path.GetDirectoryName(audit)!);
         internal Infrastructure.RaidStartConfiguration? RaidStart;
@@ -145,6 +148,7 @@ internal static partial class GmWebServerTests
         await VerifyAccountManagementAsync(http, data, directory);
         await VerifyAccountSupportAsync(http, data);
         await VerifyInventoryTransportAsync(http, data);
+        await VerifyInventoryActionsAsync(http, data);
         await VerifyCharacterOperationsAsync(http, data);
         using (var request = new HttpRequestMessage(HttpMethod.Post, "/api/debug")
         {

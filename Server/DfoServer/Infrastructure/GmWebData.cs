@@ -17,7 +17,8 @@ internal sealed class GmWebData(ServerOptions options, DateTimeOffset startedAt,
     Func<CashShopPromotionCatalog>? promotions = null, CashShopPromotionConfiguration? promotionConfiguration = null,
     MonsterAiConfiguration? monsterAi = null, DungeonDropConfiguration? dropControl = null,
     GmAccountManagement? accountManagement = null, GmProgressManagement? progressManagement = null, GmSocialManagement? socialManagement = null,
-    RaidStartConfiguration? raidStartConfiguration = null, GmAppearanceManagement? appearanceManagement = null) : IGmWebData
+    RaidStartConfiguration? raidStartConfiguration = null, GmAppearanceManagement? appearanceManagement = null,
+    GmInventoryManagement? inventoryManagement = null) : IGmWebData
 {
     public GmAudit Audit => audit;
 
@@ -33,6 +34,8 @@ internal sealed class GmWebData(ServerOptions options, DateTimeOffset startedAt,
         new GmWebCharacter(row.Id, row.Slot, row.Name, row.Job, row.GrowType, row.Level, row.Gold, row.Revision)).ToArray();
 
     public string Command(string line) => command(line);
+    public Task<object> ManageInventoryAsync(GmInventoryChange change) =>
+        (inventoryManagement ?? throw new InvalidOperationException("邮箱与背包管理动作尚未装配")).WriteAsync(change);
     public object ReadCharacterAppearance(string account, string name) =>
         (appearanceManagement ?? throw new InvalidOperationException("外观管理尚未装配")).Read(account, name);
     public object ManageCharacterAppearance(GmAppearanceChange change) =>

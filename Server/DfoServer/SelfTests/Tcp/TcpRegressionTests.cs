@@ -617,6 +617,11 @@ internal static class TcpRegressionTests
         ("skill-switch-inventory", SkillSwitchInventoryTcpTests.RunAsync),
         ("skill-slots", SkillQuickSlotsTcpTests.RunAsync),
         ("skill-material", SkillMaterialTcpTests.RunAsync),
+        ("gm-inventory-actions", async (options, root, resources) =>
+        {
+            await GmInventoryManagementTests.RunAsync();
+            await GmInventoryActionsTcpTests.RunAsync(options, root, resources);
+        }),
         ("gm-progress", CharacterProgressTcpTests.RunAsync),
         ("gm-debug", FormalDungeonTcpTests.RunDebugAsync),
         ("gm-fatigue-global", FormalDungeonTcpTests.RunFatigueScopeAsync),

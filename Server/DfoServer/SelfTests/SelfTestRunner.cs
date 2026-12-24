@@ -545,6 +545,7 @@ internal static class SelfTestRunner
         MailboxPersistenceTests.Run();
         await MailboxPublicationTests.RunAsync();
         await GmWebServerTests.RunAsync();
+        await GmInventoryManagementTests.RunAsync();
         DevelopmentAssetTests.RunCore();
         RentalTests.Run();
         ExpertJobProtocolTests.Run();

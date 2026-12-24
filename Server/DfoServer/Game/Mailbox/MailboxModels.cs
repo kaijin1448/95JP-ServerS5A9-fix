@@ -42,6 +42,8 @@ internal sealed record MailboxClaimPlan(InventoryPlan Inventory, ImmutableArray<
     ImmutableArray<InventoryItem> Items, ImmutableArray<uint> GoldMails, long Now, ImmutableArray<MailboxClaimChange> Results)
 {
     public int GoldChunkLimit { get; init; }
+    public bool IncludePendingCount { get; init; }
+    public bool AllPending { get; init; }
 }
 // 邮件仅投影当前封；剩余本金由稳定来源保存，不在一次领取中预建全部封数。
 internal sealed record AuctionGoldMailSource(string Key, long Revision, long Total, long Claimed, long Pending, long Remaining);
@@ -88,5 +90,6 @@ internal sealed record MailboxResult(MailboxError Error = MailboxError.None, Cha
     public MailboxRecipient? Recipient { get; init; }
     public ImmutableArray<MailboxStateChange> Changes { get; init; } = [];
     public ImmutableArray<MailboxClaimChange> Claimed { get; init; } = [];
+    public int? PendingCount { get; init; }
     public static MailboxResult Reject(MailboxError error) => new(error);
 }
