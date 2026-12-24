@@ -1,8 +1,12 @@
+using DfoServer.Development;
+using DfoServer.Game.Accounts;
 using DfoServer.Game.Characters;
 using DfoServer.Game.Inventory.Models;
 using DfoServer.Game.Inventory.Services;
 using DfoServer.Game.Mailbox;
 using DfoServer.GameWorld.Items;
+using DfoServer.GameWorld.Towns;
+using DfoServer.Persistence;
 using static DfoServer.Testing.TestCheck;
 
 namespace DfoServer.Testing;
@@ -42,6 +46,30 @@ internal static class InternalAvatarDisplayTests
         var limits = new GoldLimitCatalog("[gold limit from level]\n0 400000000\n[/gold limit from level]");
         var pieces = new EpicPieceCatalog("[piece list]\n60000 70001\n[/piece list]");
         var template = new ItemTemplate(498510401, ItemKind.Equipment, 4, 1, 10, 1, 0, 0, 0, "[free]", 0, 0, "测试皮肤");
+        for (int id = 497900000; id <= 497900055; id++)
+        {
+            bool reserved = id is >= 497900001 and <= 497900054;
+            var renamed = template with { Id = id, Kind = ItemKind.Consumable, Name = "普通道具" };
+            That(ItemTemplate.IsGrantForbiddenId(id) == reserved && renamed.IsGrantForbidden == reserved,
+                "内部显示模板按保留编号禁止发放，不依赖名称或类型 " + id);
+        }
+        string root = Directory.CreateTempSubdirectory("gm-avatar-display-").FullName;
+        try
+        {
+            var repository = new CharacterRepository(Path.Combine(root, "game.db"));
+            var owners = new AccountOwners();
+            using var owner = owners.Acquire("internal-avatar", () => { });
+            var room = new Location(0, 0, 100, 100);
+            repository.Create(owner, new("AvatarGuard", room, room));
+            var mail = new MailboxService(repository, catalog, limits, pieces);
+            foreach (int id in new[] { 497900001, 497900054 })
+            {
+                string answer = DevelopmentGm.Answer($"item AvatarGuard {id} 1", owner.Account, repository, owners,
+                    _ => null, mailbox: mail, items: catalog);
+                That(answer == "ERR 内部显示模板不能发放为实际道具", "GM 邮件在查找道具定义前拒绝内部模板 " + id);
+            }
+        }
+        finally { TestFiles.DeleteDirectory(root, true); }
         var reward = new InventoryReward(template.Id, 1);
         var item = new InventoryItem(1001, new(InventoryListType.Main, 0), new(template.Id, template.Kind, 1));
         That(InventoryRewardGrantService.GrantDefinitionError(template, reward) == 19, "退役物品定义不可发放");

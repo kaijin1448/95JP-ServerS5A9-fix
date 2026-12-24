@@ -24,8 +24,11 @@ internal sealed record ItemTemplate(int Id, ItemKind Kind, byte EquipmentSlot, b
     ushort Durability, int StackLimit, int Weight, int Rarity, int Grade, string AttachType,
     ushort Jobs, ushort RequiredSkill, string Name, string StackableType = "")
 {
+    // 神器变形的客户端显示模板不是玩家物品；按保留ID判断，不能靠改名或改PVF类型取得发放资格。
+    public bool IsInternalAvatarDisplayTemplate => IsInternalAvatarDisplayTemplateId(Id);
+    public static bool IsInternalAvatarDisplayTemplateId(int itemId) => itemId is >= 497900001 and <= 497900054;
     public bool IsGrantForbidden => IsGrantForbiddenId(Id);
-    public static bool IsGrantForbiddenId(int itemId) => RetiredResourceItems.ForbidsGrant(itemId);
+    public static bool IsGrantForbiddenId(int itemId) => IsInternalAvatarDisplayTemplateId(itemId) || RetiredResourceItems.ForbidsGrant(itemId);
     public int AntiEvil { get; init; }
     public bool UsableExpired { get; init; }
     public ImmutableArray<int> PartSetIds { get; init; } = [];
