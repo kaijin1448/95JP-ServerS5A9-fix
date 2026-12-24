@@ -968,6 +968,9 @@ internal static class ServerRuntime
             error is InvalidDataException or IOException or UnauthorizedAccessException or System.Text.Json.JsonException or System.Data.Common.DbException)
         {
             battlePassSeason = null; battlePassStart = null; battlePassCatalog = null; battlePassProjection = null;
+            projection.BattlePassMissions = null;
+            events.ResetBattlePass();
+            repository.ResetBattlePass();
             log.Write("battle_pass_default_unavailable", new { Error = error.Message });
         }
         projection.BattlePass = battlePassProjection;
@@ -1327,7 +1330,7 @@ internal static class ServerRuntime
                     if (strongwayHandler is not null)
                     {
                         try { await strongwayHandler.MaintainAsync(stop); }
-                        catch (Exception error) when (error is System.Data.Common.DbException or IOException)
+                        catch (Exception error) when (error is System.Data.Common.DbException or IOException or InvalidOperationException)
                         {
                             log.Write("strongway2019_maintenance_failed", new { Error = error.GetType().Name, error.Message });
                         }
@@ -1338,7 +1341,16 @@ internal static class ServerRuntime
                     // 每轮有限配对；双方连接忙时跳过，不创建独立后台任务或等待socket。
                     for (int paired = 0; paired < 32; paired++)
                     {
-                        var entry = await arena.PrepareNextOrdinaryMatchingAsync(time.GetUtcNow(), stop);
+                        Game.Pvp.PvpMatchingRoomEntry? entry;
+                        try
+                        {
+                            entry = await arena.PrepareNextOrdinaryMatchingAsync(time.GetUtcNow(), stop);
+                        }
+                        catch (Exception error) when (error is System.Data.Common.DbException or IOException or InvalidOperationException)
+                        {
+                            log.Write("pvp_matching_prepare_failed", new { Error = error.GetType().Name, error.Message });
+                            break;
+                        }
                         if (entry is null) break;
                         try
                         {

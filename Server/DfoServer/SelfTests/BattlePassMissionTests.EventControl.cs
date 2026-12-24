@@ -94,6 +94,15 @@ internal static partial class BattlePassMissionTests
                 purchased.State.Slots.Single(row => row.Instance.Key.Id == 12).Ready &&
                 purchased.State.Season.SeasonKey == policy.SeasonKey,
                 "重新开启沿原季同一合法计划正常扣费和授予资格/消费XP，既有达标进度保留");
+            repository.ConfigureBattlePassEvents(events.IsBattlePassActive, true, clock);
+            That(events.IsBattlePassActive(now) && repository.IsBattlePassAvailable(), "重置前活动与仓储均已装配");
+            events.ResetBattlePass();
+            repository.ResetBattlePass();
+            That(!events.IsBattlePassActive(now) && repository.ReadBattlePassMissions(owner, now) is null,
+                "默认战令装配失败后不残留活动或任务策略");
+            Reject<InvalidOperationException>(() => events.Override(2520, true), "重置后不能强开未装配的战令");
+            That(repository.IsBattlePassAvailable() && repository.ReadBattlePass(owner, policy.SeasonKey).TotalExperience == 2450,
+                "仓储解除旧活动回调，已持久化的赛季进度不被清空");
             succeeded = true;
         }
         finally

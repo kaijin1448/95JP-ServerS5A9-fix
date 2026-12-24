@@ -66,6 +66,11 @@ internal sealed class ServerEventService(IServerEventStore store, TimeProvider? 
         battlePassMissionsPrepared = missionsPrepared;
         Volatile.Write(ref battlePassSchedule, store.Read(BattlePassId));
     }
+    internal void ResetBattlePass()
+    {
+        battlePassStart = null; battlePassEnd = null; battlePassDefaultEnabled = false; battlePassMissionsPrepared = false;
+        Volatile.Write(ref battlePassSchedule, new(BattlePassId));
+    }
     public bool IsBattlePassActive(DateTimeOffset now) => battlePassStart is { } start && battlePassEnd is { } end &&
         now >= start && now < end && BattlePassScheduleActive(Volatile.Read(ref battlePassSchedule), now, battlePassDefaultEnabled);
     public static bool BattlePassScheduleActive(ServerEventSchedule schedule, DateTimeOffset now, bool defaultEnabled) =>
