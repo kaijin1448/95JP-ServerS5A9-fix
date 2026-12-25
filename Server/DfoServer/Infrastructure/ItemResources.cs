@@ -22,6 +22,7 @@ internal sealed class ItemResources
     public EquipmentTransportCatalog EquipmentTransports { get; }
     public EquipmentResealCatalog EquipmentReseals { get; }
     public EquipmentRefinementCatalog Refinement { get; }
+    public AmplificationGrowthCatalog AmplificationGrowth { get; }
     public RandomOptionCatalog RandomOptions { get; }
     public EquipmentTextureChangeCatalog TextureChanges { get; }
     public TitleChangeCatalog TitleChanges { get; }
@@ -98,6 +99,7 @@ internal sealed class ItemResources
         EquipmentTransports = new(archive);
         EquipmentReseals = new(archive);
         Refinement = new(archive);
+        AmplificationGrowth = new(archive);
         Disjoint = new(archive);
         AvatarDisjoint = new(archive);
         EpicPieces = new(archive);

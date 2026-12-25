@@ -14,7 +14,7 @@ internal sealed class SelfCharacterScoreProjection(
 {
     public SelfCharacterScoreProjection(CharacterInvestmentService service, CombatPowerService? combat = null)
         : this(service.Calculate, service.BoxExpiration, combat is null ? null : combat.Calculate,
-            combat is null ? null : combat.CalculateReworked) { }
+            combat is null ? null : combat.CalculateOfficial) { }
 
     public static bool Matches(ChatSend send) => send.Type == (byte)ChatRequestType.Normal &&
         send.TargetName is null && string.Equals(send.Text, "#战力", StringComparison.Ordinal);

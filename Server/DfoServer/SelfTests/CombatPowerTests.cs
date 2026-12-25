@@ -151,6 +151,7 @@ internal static class CombatPowerTests
                 new("all attack bonus rate", "%", "", int.MaxValue)], Level(1000, 0));
             That(!huge.Partial && huge.YellowBp == int.MaxValue && huge.CritDamageBp == int.MaxValue &&
                 huge.EquipmentBp == int.MaxValue && huge.Total == int.MaxValue, "跨物品超大累加最终封顶，不整数溢出");
+            string diagnosticNonce = MachineCharacterScorePackets.CombatDetailsNoncePrefix + Nonce[8..];
             foreach (var tokens in new PvfToken[][]
             {
                 [Tag("physical attack")],
@@ -169,43 +170,50 @@ internal static class CombatPowerTests
                     "已识别坏词条经metadata标partial并记来源");
                 byte[]? partialBody = null;
                 CharacterScoreProjection.Send(f.Session, capture, f.Calculate, _ => null,
-                    (_, body, _, _) => { partialBody = body; return true; }, Nonce, _ => invalid);
+                    (_, body, _, _) => { partialBody = body; return true; }, diagnosticNonce, _ => invalid);
                 That(Encoding.ASCII.GetString(partialBody!).Contains("|partial|", StringComparison.Ordinal), "坏词条真实投影回包partial");
             }
             That(!Parsed(Tag("stat"), Text("unknown stat"), Text("bad")).Partial, "未知stat名称仍忽略");
             var missing = Run(id => id == 2 ? throw new InvalidDataException("坏脚本") : effects[id], null);
             That(missing.Partial && missing.Notes.Any(n => n.Contains("/unavailable", StringComparison.Ordinal)) &&
                 missing.Notes.Contains("level_stats_unavailable") && missing.YellowBp == 3000, "坏脚本/缺等级属性标记partial，不伪作完整");
-            byte[]? sent = null;
+            var revised = CheckReworked(snapshot, templates);
+            var frames = new List<byte[]>();
             CharacterScoreProjection.Send(f.Session, capture, f.Calculate, _ => null,
-                (_, body, _, _) => { sent = body; return true; }, Nonce, _ => r);
-            int title = BinaryPrimitives.ReadInt32LittleEndian(sent!);
-            That(Encoding.ASCII.GetString(sent!, 4, title) == "CP_SCORE/2", "版本2使用独立标题");
-            string text = Encoding.ASCII.GetString(sent!, 8 + title, BinaryPrimitives.ReadInt32LittleEndian(sent.AsSpan(4 + title)));
-            var fields = text.Split('|');
+                (_, body, _, _) => { frames.Add(body); return true; }, diagnosticNonce, _ => r, _ => revised);
+            That(frames.Count == 2 && Body(frames[0]).StartsWith($"2d|{diagnosticNonce}|", StringComparison.Ordinal) &&
+                Body(frames[0]).EndsWith("|cp-official|v1|complete|8340|2279|3500|3000|5000|1160|1|10000|800|1000|1000|-|95", StringComparison.Ordinal),
+                "2d 先发 V1 拆分明细");
+            var fields = Body(frames[1]).Split('|');
             That(fields.Length == 15 && fields[0] == "2" && fields[4] == "cp-official" && fields[5] == "v1" && fields[6] == "complete" &&
-                fields[7] == "8340" && fields[8] == "2279" && fields[9] == "3500" && fields[13] == "1", "真实投影输出15段战力正文");
+                fields[1] == diagnosticNonce && fields[7] == "8340" && fields[8] == "2279" && fields[9] == "3500" && fields[13] == "1", "2d 兼容正文保持 V1");
+            frames.Clear();
+            CharacterScoreProjection.Send(f.Session, capture, f.Calculate, _ => null,
+                (_, body, _, _) => { frames.Add(body); return true; }, Nonce, _ => r, _ => revised);
+            var plain = Body(frames.Single()).Split('|');
+            That(plain.Length == 15 && plain[0] == "2" && plain[1] == Nonce && plain[2] == fields[2] && plain[3] == fields[3] &&
+                string.Join('|', plain[4..]) == $"cp-official|v1|complete|20792|619|3500|4900|2900|{revised.EquipmentBp}|2|10000",
+                "普通查询只发一帧 15 段兼容正文，分数、聚合乘区和段位来自 V2");
             bool rejected = false;
             try
             {
                 CharacterScoreProjection.Send(f.Session, capture, f.Calculate, _ => null, (_, _, _, _) => true, Nonce,
-                    _ => r with { CharacterRevision = r.CharacterRevision + 1 });
+                    _ => r, _ => revised with { CharacterRevision = revised.CharacterRevision + 1 });
             }
             catch (InvalidDataException) { rejected = true; }
             That(rejected, "战力身份不符拒绝发送");
 
-            var revised = CheckReworked(snapshot, templates);
             CheckHighestElementWhite(snapshot, templates);
             CheckStaticConditionDamage(snapshot, templates);
             string reworkNonce = MachineCharacterScorePackets.CombatReworkNoncePrefix + Nonce[8..];
-            var frames = new List<byte[]>();
+            frames.Clear();
             var report = CharacterScoreProjection.Send(f.Session, capture, f.Calculate, _ => null,
                 (opcode, payload, action, current) =>
                 {
                     That(opcode == 1709 && action == "character_score_notice" && current(), "新版帧沿原会话守卫投递");
                     frames.Add(payload);
                     return true;
-                }, reworkNonce, _ => r, _ => revised with { Profession = "黑暗君主" });
+                }, reworkNonce, _ => throw new InvalidOperationException("2r 不应计算 V1"), _ => revised with { Profession = "黑暗君主" });
             That(report.Status == "queued" && frames.Count == 2, "新版请求一次回新版明细和兼容正文");
             var updated = Body(frames[0]).Split('|');
             var compatible = Body(frames[1]).Split('|');
@@ -219,7 +227,8 @@ internal static class CombatPowerTests
                 updated[24] == "2000" && updated[31] == "5300" && updated[33] == "250" && updated[34] == "2000" &&
                 updated[35] == "0" && updated[36] == "0" && updated[37] == "1000" && updated[38] == "0", "新版正文逐项绑定已选角色与计分来源");
             That(compatible.Length == 15 && compatible[0] == "2" && compatible[1] == reworkNonce &&
-                compatible[5] == "v1" && compatible[7] == "8340", "旧正文保持 v1 计分与原字段");
+                compatible[2..].SequenceEqual(plain[2..]) && updated[13] == compatible[13] && updated[14] == compatible[14],
+                "2r 兼容正文与普通 V2 查询相同，明细与正文共享段位和期限");
         }
         That(CombatPowerScore.GradeOf(0) == 0 && CombatPowerScore.GradeOf(3499) == 0 && CombatPowerScore.GradeOf(72697) == 5 && CombatPowerScore.GradeOf(85000) == 6 &&
             CombatPowerScore.GradeOf(499999) == 6 && CombatPowerScore.GradeOf(500000) == 7 &&
@@ -248,7 +257,10 @@ internal static class CombatPowerTests
         string Body(byte[] body)
         {
             int t = BinaryPrimitives.ReadInt32LittleEndian(body);
-            return Encoding.ASCII.GetString(body, 8 + t, BinaryPrimitives.ReadInt32LittleEndian(body.AsSpan(4 + t)));
+            int length = BinaryPrimitives.ReadInt32LittleEndian(body.AsSpan(4 + t));
+            That(Encoding.ASCII.GetString(body, 4, t) == "CP_SCORE/2" && body.Length == 9 + t + length && body[^1] == 0,
+                "战力帧保持 CP_SCORE/2 标题、长度和类型");
+            return Encoding.ASCII.GetString(body, 8 + t, length);
         }
         That(Body(MachineCharacterScorePackets.BuildCombat(Nonce, 42, 7, "partial", 72697, 8764, 6900, 4000, 15405, 3800, 5, 10000)) ==
             "2|0123456789abcdef0123456789abcdef|42|7|cp-official|v1|partial|72697|8764|6900|4000|15405|3800|5|10000", "双端黄金正文v2");

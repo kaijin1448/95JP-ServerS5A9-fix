@@ -56,7 +56,10 @@ internal static class CombatPowerScore
     public static CombatPowerResult Calculate(CharacterInvestmentSnapshot snapshot, CharacterStats? levelStats,
         Func<int, ItemTemplate> template, Func<int, ImmutableArray<CombatEffectRow>> effects,
         Func<int, byte, ImmutableArray<CombatEffectRow>> enchant, Func<int, int?> set,
-        Func<int, ImmutableArray<CombatSetTier>> setTiers, CombatPowerSources? rework = null)
+        Func<int, ImmutableArray<CombatSetTier>> setTiers, CombatPowerSources? rework = null,
+        CombatPowerRules? officialRules = null, EquipmentRefinementCatalog? refinement = null,
+        AmplificationGrowthCatalog? amplificationGrowth = null,
+        Func<int, ImmutableArray<CombatEffectRow>>? stackableEnchant = null)
     {
         var notes = ImmutableArray.CreateBuilder<string>();
         bool partial = levelStats is null;
@@ -182,23 +185,81 @@ internal static class CombatPowerScore
                         avatarPoints += points;
                         equipmentPoints += points;
                     }
-                    else if (core.Kind is ItemKind.Equipment or ItemKind.GuildMedal)
+                    else if (officialRules is null && core.Kind == ItemKind.GuildMedal || core.Kind == ItemKind.Equipment ||
+                        core.Kind == ItemKind.Avatar && officialRules?.IncludeAvatarInEquipmentBonus == true ||
+                        core.Kind == ItemKind.GuildMedal && officialRules?.IncludeGuildMedalInEquipmentBonus == true)
                         equipmentPoints += EquipmentPoints(t);
                     if (core.Kind == ItemKind.Avatar && set(core.ItemId) is { } avatarSet)
                         setPieces[avatarSet] = setPieces.GetValueOrDefault(avatarSet) + 1;
                 }
                 if (core.Kind == ItemKind.Equipment)
                 {
-                    equipmentBp += (t.Rarity is >= 0 and < 7 ? RarityBp[t.Rarity] : 0) + UpgradeBp * core.Upgrade;
+                    equipmentBp += (t.Rarity is >= 0 and < 7 ?
+                        (officialRules?.RarityBonusBp[t.Rarity] ?? RarityBp[t.Rarity]) : 0) +
+                        (officialRules is null ? UpgradeBp * core.Upgrade : 0);
                     switch (reworked ? core.AmplifyType : core.AmplifyType & 0x0f)
                     {
                         case 3 when core.AmplifyValue > 0: strength += core.AmplifyValue; break;
                         case 4 when core.AmplifyValue > 0: intelligence += core.AmplifyValue; break;
                     }
+                    if (officialRules is not null)
+                    {
+                        // 锻造独立：GenuineUpgrade 才是锻造等级（Upgrade 是强化/增幅等级）；独立增量用可配表（PVF 光效列不可靠）。
+                        if (officialRules.EnableRefinementPanelBonus && t.EquipmentSlot == 12 && core.GenuineUpgrade > 0)
+                        {
+                            int index = Math.Min(core.GenuineUpgrade, officialRules.RefinementIndependentBonus.Length - 1);
+                            separate += officialRules.RefinementIndependentBonus[index];
+                        }
+                        // 增幅成长：Attr 低 5 位是强化/增幅等级；成长值来自 PVF [amplification const]，按可配比例缩放。
+                        if (officialRules.EnableAmplificationGrowth && amplificationGrowth is not null &&
+                            (core.AmplifyType is 3 or 4))
+                        {
+                            double growth = amplificationGrowth.Growth(core.Upgrade) * officialRules.AmplificationGrowthScale;
+                            if (core.AmplifyType == 3) strength += growth;
+                            else intelligence += growth;
+                        }
+                        // 武器强化：仅强化（非增幅）的武器按可配表加物攻/魔攻面板。
+                        if (officialRules.EnableUpgradePanelBonus && t.EquipmentSlot == 12 && core.Upgrade > 0 && core.AmplifyType == 0)
+                        {
+                            int index = Math.Min(core.Upgrade, officialRules.UpgradeWeaponAttackBonus.Length - 1);
+                            double bonus = officialRules.UpgradeWeaponAttackBonus[index];
+                            physical += bonus;
+                            magical += bonus;
+                        }
+                    }
                     if (set(core.ItemId) is { } s)
                         setPieces[s] = setPieces.GetValueOrDefault(s) + 1;
                 }
                 Apply(effects(core.ItemId), upgrade: core.Upgrade);
+                if (officialRules is not null)
+                {
+                    // 徽章：装备/时装的孔内徽章（Emblem1/2、Avatar 5 孔）按 [enchant] 词条计入面板与伤害乘区。
+                    if (officialRules.IncludeEmblems && stackableEnchant is not null)
+                    {
+                        if (item.Avatar is { } avatar)
+                            foreach (var socket in new[] { avatar.Socket0, avatar.Socket1, avatar.Socket2, avatar.Socket3, avatar.Socket4 })
+                                if (socket.EmblemId > 0) Apply(stackableEnchant(socket.EmblemId));
+                        if (core.Kind == ItemKind.Equipment)
+                        {
+                            if (core.EmblemSocketCount > 0 && core.Emblem1 > 0) Apply(stackableEnchant(core.Emblem1));
+                            if (core.EmblemSocketCount > 1 && core.Emblem2 > 0) Apply(stackableEnchant(core.Emblem2));
+                        }
+                    }
+                    // 守护珠：勋章 GuardianGemKeys 的 4 孔位，按 [enchant] 词条计入属性。
+                    if (officialRules.IncludeGuardianGems && stackableEnchant is not null && core.GuardianGemKeys != 0)
+                        for (int socket = 0; socket < 4; socket++)
+                        {
+                            int gemId = DfoServer.Game.Inventory.Services.InventoryGuardianGemService.ItemId(core.GuardianGemKeys, socket);
+                            if (gemId > 0) Apply(stackableEnchant(gemId));
+                        }
+                    // 公会勋章强化：每级按可配值增加力量/智力。
+                    if (core.Kind == ItemKind.GuildMedal && core.Upgrade > 0 && officialRules.MedalUpgradeStatPerLevel > 0)
+                    {
+                        double bonus = officialRules.MedalUpgradeStatPerLevel * core.Upgrade;
+                        strength += bonus;
+                        intelligence += bonus;
+                    }
+                }
             }
             catch (Exception error) when (error is InvalidDataException or KeyNotFoundException or FileNotFoundException or FormatException or OverflowException)
             {
@@ -251,9 +312,12 @@ internal static class CombatPowerScore
         {
             try
             {
-                foreach (var tier in setTiers(id).Where(t => t.Threshold <= count))
+                var activeTiers = setTiers(id).Where(t => t.Threshold <= count).ToArray();
+                if (officialRules?.SetPieceMode == CombatPowerSetPieceMode.HighestThreshold && activeTiers.Length > 0)
+                    activeTiers = [activeTiers.MaxBy(t => t.Threshold)!];
+                foreach (var tier in activeTiers)
                 {
-                    equipmentBp += (double)SetPieceBp * tier.Threshold;
+                    equipmentBp += (double)(officialRules?.SetPieceBp ?? SetPieceBp) * tier.Threshold;
                     Apply(tier.Rows);
                 }
             }
@@ -325,7 +389,8 @@ internal static class CombatPowerScore
         }
         double ElementFactor(double strengthValue) => 1.05 + 0.0045 * strengthValue;
         double WhiteFactor(string elem) => elem == "all" ? 1 : reworked
-            ? Math.Max(0, 1 + (elem == "highest" ? bestElement : allElement + element.GetValueOrDefault(elem)) / 220)
+            ? Math.Max(0, 1 + (elem == "highest" ? bestElement : allElement + element.GetValueOrDefault(elem)) /
+                (officialRules?.WhiteElementDivisor ?? 220))
             : ElementFactor(allElement + element.GetValueOrDefault(elem));
         foreach (var choices in conditionalWhiteGroups)
             whiteRows.Add(choices.MaxBy(row => row.Value * WhiteFactor(row.Element)));
@@ -344,6 +409,61 @@ internal static class CombatPowerScore
         double equipment = ((1 + equipmentWithoutSkill / 100d) * skillAttack - 1) * 100;
 
         double baseScore = (attack + 1) * (1 + main / 250d) * ElementFactor(bestElement) * (1 + 0.5 * crit / 100d) / BaseDivisor;
+        if (officialRules is { } official)
+        {
+            official.Validate();
+            double strengthEff = Math.Max(0, strength * (1 + strengthRate / 100));
+            double intelligenceEff = Math.Max(0, intelligence * (1 + intelligenceRate / 100));
+            double physPanel = physical * (1 + physicalRate / 100) * (1 + strengthEff / 250);
+            double magPanel = magical * (1 + magicalRate / 100) * (1 + intelligenceEff / 250);
+            double indPanel = separate * (1 + separateRate / 100);
+            double critP = Math.Clamp(3 + physicalCrit, 0, 100);
+            double critM = Math.Clamp(3 + magicalCrit, 0, 100);
+            double percentPart = Math.Max(physPanel * (1 + 0.5 * critP / 100), magPanel * (1 + 0.5 * critM / 100)) / 1000;
+            double physFixed = (1 + strengthEff / 250) * (indPanel / 1000) * (1 + 0.5 * critP / 100);
+            double magFixed = (1 + intelligenceEff / 250) * (indPanel / 1000) * (1 + 0.5 * critM / 100);
+            var jobRule = official.JobKinds.GetValueOrDefault($"{snapshot.Job}:{snapshot.GrowType & 0x0f}");
+            double expectedAttack = jobRule?.Kind switch
+            {
+                CombatPowerAttackKind.FixedPhysical => physFixed,
+                CombatPowerAttackKind.FixedMagical => magFixed,
+                CombatPowerAttackKind.Mixed => jobRule.PercentWeight * percentPart + (1 - jobRule.PercentWeight) * Math.Max(physFixed, magFixed),
+                _ => percentPart
+            };
+            double elementFactor = official.ElementOffset + bestElement / official.ElementDivisor;
+            double baseExact = expectedAttack * elementFactor * official.BaseCalibration;
+            // 官方第5括号「装备自身分」属于固定分值（9upk/17173）：装备固定积分按比例进入括号外基数，不再叠稀有度%括号避免重复计品质。
+            double baseBracket = baseExact + official.EquipmentFixedWeight * equipmentPoints;
+            double equipmentBonus = equipmentBp / 10000;
+            double skillFactor = skillAttack;
+            double totalExact = baseBracket * (1 + white / 100) * (1 + yellow / 100) * (1 + critDamage / 100) *
+                Math.Max(0, 1 + allAttack / 100) * skillFactor;
+            int OfficialClamp(double value) => double.IsFinite(value) ? (int)Math.Clamp(
+                Math.Round(value, MidpointRounding.AwayFromZero), 0, int.MaxValue) : 0;
+            int officialTotal = OfficialClamp(totalExact + (official.IncludeTalismanRuneFlatPoints ? talismanPoints + runePoints : 0));
+            int flatTalisman = official.IncludeTalismanRuneFlatPoints ? talismanPoints : 0;
+            int flatRune = official.IncludeTalismanRuneFlatPoints ? runePoints : 0;
+            double equipmentBpOnly = equipmentBonus * 10000;
+            var officialBreakdown = new CombatPowerBreakdown(OfficialClamp(yellowMax * 100), OfficialClamp(yellowAdd * 100),
+                OfficialClamp(critMax * 100), OfficialClamp(critAdd * 100), OfficialClamp(equipmentBpOnly),
+                OfficialClamp((skillAttack - 1) * 10000));
+            // EquipmentPoints 是装备信息整数（含武器、防具、首饰、装扮等目录点数），
+            // 与 EquipmentBp（纯装备百分比加分）是两条独立的协议字段。
+            // AvatarPoints 必须保持其真实装扮点数，且 equipmentPoints 已包含装扮点数，保证不超过总装备点数。
+            var officialDetails = new CombatPowerRework(OfficialClamp(equipmentPoints), flatTalisman, flatRune,
+                OfficialClamp(allAttack * 100), OfficialClamp(elementalWhite * 100), OfficialClamp(physPanel),
+                OfficialClamp(magPanel), OfficialClamp(indPanel), OfficialClamp(strengthEff), OfficialClamp(intelligenceEff),
+                OfficialClamp(bestElement), OfficialClamp(critP * 100), OfficialClamp(critM * 100),
+                OfficialClamp(avatarPoints),
+                OfficialClamp(physicalRate * 100), OfficialClamp(magicalRate * 100), OfficialClamp(separateRate * 100),
+                OfficialClamp(strengthRate * 100), OfficialClamp(intelligenceRate * 100));
+            return new(snapshot.Equipment.CharacterId, snapshot.Equipment.CharacterRevision, observed, partial, officialTotal,
+                OfficialClamp(baseBracket), OfficialClamp(white * 100), OfficialClamp(yellow * 100), OfficialClamp(critDamage * 100),
+                OfficialClamp(equipmentBpOnly), official.GradeOfOfficial(officialTotal, snapshot.Job, snapshot.GrowType),
+                OfficialClamp(Math.Max(strengthEff, intelligenceEff)), OfficialClamp(Math.Max(physPanel, magPanel)),
+                OfficialClamp(Math.Max(critP, critM)), OfficialClamp(bestElement), notes.ToImmutable(), officialBreakdown)
+                { Rework = officialDetails };
+        }
         double total = baseScore * (1 + white / 100) * (1 + yellow / 100) * (1 + critDamage / 100) * (1 + equipment / 100);
         CombatPowerRework? details = null;
         if (reworked)

@@ -56,34 +56,29 @@ internal static class CharacterScoreProjection
                 CharacterInvestmentScore.ChronicleProfile => "v2.1",
                 _ => "v2"
             };
-            if (combat is null)
+            if (combat is null && combatRework is null)
                 body = MachineCharacterScorePackets.Build(machineNonce, score.CharacterId, score.CharacterRevision,
                     "character-investment", version, score.Partial ? "partial" : "complete", score.Score, score.ScoreCapped, ttl);
             else
             {
-                var power = combat(snapshot);
+                // 仅 2d 显式诊断用 V1；普通查询和 2r（含装备推送）共享官方模型，帧型只决定是否附加明细。
+                bool diagnostic = machineNonce.StartsWith(MachineCharacterScorePackets.CombatDetailsNoncePrefix, StringComparison.Ordinal);
+                bool reworkDetails = machineNonce.StartsWith(MachineCharacterScorePackets.CombatReworkNoncePrefix, StringComparison.Ordinal);
+                var model = (diagnostic ? combat : combatRework) ?? throw new InvalidDataException("战斗力计算模型不可用");
+                var power = model(snapshot);
                 if (power.CharacterId != snapshot.Equipment.CharacterId || power.CharacterRevision != snapshot.Equipment.CharacterRevision ||
                     power.ObservedAt != snapshot.Equipment.ObservedAt)
                     throw new InvalidDataException("战斗力计算身份无效");
+                if (!diagnostic && power.Rework is null) throw new InvalidDataException("战斗力重构明细无效");
+                // 15 段正文的 cp-official|v1 是旧端兼容信封，并不标识本次计算模型。
                 body = MachineCharacterScorePackets.BuildCombat(machineNonce, power.CharacterId, power.CharacterRevision,
                     power.Partial ? "partial" : "complete", power.Total, power.BaseScore, power.WhiteBp, power.YellowBp,
                     power.CritDamageBp, power.EquipmentBp, power.Grade, ttl);
-                if (combatRework is not null &&
-                    machineNonce.StartsWith(MachineCharacterScorePackets.CombatReworkNoncePrefix, StringComparison.Ordinal))
-                {
-                    var revised = combatRework(snapshot);
-                    if (revised.CharacterId != power.CharacterId || revised.CharacterRevision != power.CharacterRevision ||
-                        revised.ObservedAt != power.ObservedAt || revised.Rework is null)
-                        throw new InvalidDataException("战斗力重构计算身份或明细无效");
-                    combatDetails = MachineCharacterScorePackets.BuildCombat(machineNonce, revised.CharacterId,
-                        revised.CharacterRevision, revised.Partial ? "partial" : "complete", revised.Total, revised.BaseScore,
-                        revised.WhiteBp, revised.YellowBp, revised.CritDamageBp, revised.EquipmentBp, revised.Grade, ttl,
-                        revised.Breakdown, revised.Profession, snapshot.Level, revised.Rework);
-                }
-                else if (machineNonce.StartsWith(MachineCharacterScorePackets.CombatDetailsNoncePrefix, StringComparison.Ordinal))
+                if (diagnostic || reworkDetails)
                     combatDetails = MachineCharacterScorePackets.BuildCombat(machineNonce, power.CharacterId, power.CharacterRevision,
                         power.Partial ? "partial" : "complete", power.Total, power.BaseScore, power.WhiteBp, power.YellowBp,
-                        power.CritDamageBp, power.EquipmentBp, power.Grade, ttl, power.Breakdown, power.Profession, snapshot.Level);
+                        power.CritDamageBp, power.EquipmentBp, power.Grade, ttl, power.Breakdown, power.Profession, snapshot.Level,
+                        reworkDetails ? power.Rework : null);
             }
         }
         string status = session.CharacterScoreNoticeStatus(capture, deadline);

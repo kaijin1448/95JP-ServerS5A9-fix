@@ -32,6 +32,10 @@ internal sealed record CombatSetTier(int Threshold, ImmutableArray<CombatEffectR
 internal sealed partial class CharacterInvestmentMetadataCatalog
 {
     readonly ConcurrentDictionary<int, Lazy<ImmutableArray<CombatEffectRow>>> combatItems = new();
+    readonly ConcurrentDictionary<int, Lazy<ImmutableArray<CombatEffectRow>>> stackableEnchantItems = new();
+    static readonly ImmutableHashSet<string> EnchantPercentStats = ImmutableHashSet.Create(StringComparer.Ordinal,
+        "all attack bonus rate", "skill attack bonus rate", "add increase damage", "add increase critical damage",
+        "unique increase damage", "unique increase critical damage");
     // 公开资料还需要体力、精神，不能与战斗力共用缓存。
     readonly ConcurrentDictionary<int, Lazy<ImmutableArray<CombatEffectRow>>> publicStatItems = new();
     static readonly ImmutableHashSet<string> DefenseStats = ImmutableHashSet.Create(StringComparer.Ordinal,
@@ -141,6 +145,34 @@ internal sealed partial class CharacterInvestmentMetadataCatalog
         var rows = ImmutableArray.CreateBuilder<CombatEffectRow>();
         CollectRows(entry.Children, rows, true, false);
         return rows.ToImmutable();
+    }
+
+    // 守护珠/徽章等 stackable 道具在 [enchant] 块内以 [属性] 数值 描述面板与伤害词条；
+    // 只收战斗力使用的属性，攻速/防御/HP等非增伤属性跳过；结构非法才抛错标 partial。
+    public ImmutableArray<CombatEffectRow> ReadEnchantEffects(int itemId)
+    {
+        if (itemId <= 0 || !stackable.TryGetValue(itemId, out var path))
+            throw new InvalidDataException("战斗力道具附魔模板不存在");
+        return stackableEnchantItems.GetOrAdd(itemId, _ => new(() =>
+        {
+            var document = Document(Path("stackable", path));
+            var enchant = document.Sections.FirstOrDefault(row => row.Name == "enchant");
+            if (enchant is null || !enchant.IsBlock || !enchant.Values.IsEmpty) return ImmutableArray<CombatEffectRow>.Empty;
+            var rows = ImmutableArray.CreateBuilder<CombatEffectRow>();
+            foreach (var row in enchant.Children)
+            {
+                if (row.IsBlock || row.Values.Length != 1 || row.Values[0].Type == 6) throw new InvalidDataException("战斗力道具附魔词条无效: " + row.Name);
+                if (Number(row.Values[0]) is not { } value || !double.IsFinite(value) || value < 0)
+                    throw new InvalidDataException("战斗力道具附魔数值无效: " + row.Name);
+                if (RootStats.Contains(row.Name))
+                    rows.Add(new(row.Name, "+", "", value));
+                else if (row.Name.StartsWith("add ", StringComparison.Ordinal) && RootStats.Contains(row.Name[4..]))
+                    rows.Add(new(row.Name[4..], "+", "", value));
+                else if (EnchantPercentStats.Contains(row.Name))
+                    rows.Add(new(row.Name, "%", "", value));
+            }
+            return rows.ToImmutable();
+        })).Value;
     }
 
     void CollectRows(ImmutableArray<PvfTokenSection> sections, ImmutableArray<CombatEffectRow>.Builder output,

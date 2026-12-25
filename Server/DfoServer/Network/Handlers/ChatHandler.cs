@@ -159,8 +159,11 @@ internal sealed class ChatHandler(ChatService chat, InventoryProjection? invento
         // GM 聊天帧注入需要与客户端当前层一致；移动包没有层 id 字段，因此只记聊天上报值。
         context.Session.RememberChatLayer(send.Layer);
 
+        // 机器战力查询（#cp-score/N 带 nonce，客户端约 200ms 轮询）不计入、也不受人类聊天限流；
+        // 它自带每会话 25ms 机器冷却且只回本人 AAS_TIPS，仍继续走下方封禁检查与专门分支。
+        bool machineScore = SelfCharacterScoreProjection.MachineNamespace(send);
         // 超限只丢弃并记 chat_throttled：聊天是被动输入，不能成为断线触发器。
-        if (!context.Session.AllowChatSend())
+        if (!machineScore && !context.Session.AllowChatSend())
         {
             log.Write("chat_throttled", new { Connection = context.Id, send.Type });
             return CommandResult.Handled;

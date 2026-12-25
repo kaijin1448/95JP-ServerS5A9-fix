@@ -6,7 +6,7 @@
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <AssemblyName>DfoServer</AssemblyName>
-    <Version>1.0.1</Version>
+    <Version>1.0.2</Version>
   </PropertyGroup>
   <!-- 独立发行保留 DLL 命令入口，只移除本机可执行外壳。 -->
   <PropertyGroup Condition="'$(ServerDllPackage)' == 'true'">
@@ -28,6 +28,7 @@
     <EmbeddedResource Include="Resources/channel.txt" LogicalName="DfoServer.Resources.channel.txt" />
     <EmbeddedResource Include="Resources/independent-attribute-pairs.json" LogicalName="DfoServer.Resources.independent-attribute-pairs.json" />
     <EmbeddedResource Include="Resources/cash-shop-promotions.json" LogicalName="DfoServer.Resources.cash-shop-promotions.json" />
+    <EmbeddedResource Include="Resources/combat-power-rules.json" LogicalName="DfoServer.Resources.combat-power-rules.json" />
     <EmbeddedResource Include="Sqlite/game_schema.sql" LogicalName="DfoServer.Sqlite.game_schema.sql" />
     <None Update="Resources/**" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Sqlite/*.sql" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

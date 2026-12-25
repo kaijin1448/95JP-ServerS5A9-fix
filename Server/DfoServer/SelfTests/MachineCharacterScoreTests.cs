@@ -67,9 +67,52 @@ internal static class MachineCharacterScoreTests
             That(!SelfCharacterScoreProjection.MachineNamespace(new(3, 0, 0, 0, text)), "相似普通消息不劫持");
         foreach (byte kind in new byte[] { 6, 11, 13, 36, 46 }) That(!SelfCharacterScoreProjection.MachineNamespace(new(kind, 0, 0, 0, "#cp-score/1 " + Nonce)), "其他频道保持原合同");
         await Routing();
+        await ChatThrottleExemption();
         await SelfCharacterScoreTests.ConcurrentCapture(Nonce);
         await SelfCharacterScoreTests.RejectedQueue(Nonce);
         Console.WriteLine($"MachineCharacterScoreTests: {Count - before} passed");
+    }
+
+    // 机器战力轮询豁免人类聊天限流（5 条/秒 + 30 条/10 秒）：不被拦截，也不占用配额。
+    static async Task ChatThrottleExemption()
+    {
+        string logs = Path.Combine(Path.GetTempPath(), "machine-score-chatlimt-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            using var f = new CharacterScoreNoticeTests.Fixture();
+            using var stop = new CancellationTokenSource(); using var stream = new MemoryStream();
+            int frames = 0;
+            await using var sender = new GameConnectionSender(f.Owner, stream, stop, 0, (_, op, _, _, _) => { if (op == 1709) frames++; });
+            var context = new GameConnectionContext(new(1, IPAddress.Loopback, stream, stop), f.Owner, f.Session, sender);
+            var query = new SelfCharacterScoreProjection(snapshot => f.Calculate(snapshot), _ => null);
+            var delivery = new Delivery(); using var log = new ServerLog(logs);
+            var commands = new GameCommandRegistry(); new ChatHandler(new ChatService(new Store(), delivery), null, log, selfScore: query).Register(commands); commands.Seal();
+            async Task Send(string text) { await commands.DispatchAsync(context, new(1, (ushort)CmdPacketType.SEND_MESSAGE, Body(text))); await sender.DrainAsync(); }
+
+            // 1) 人类短窗口（5 条/秒）被普通聊天占满后，机器查询仍能通过并回帧。
+            for (int i = 0; i < 5; i++) await Send("chat" + i.ToString());
+            That(delivery.Count == 5, "普通聊天 5 条/秒正常放行");
+            await Send("#cp-score/1 " + Nonce);
+            That(frames == 1, "人类聊天限流已满时机器查询仍返回 1709 帧");
+
+            // 2) 连续 30 次机器查询不消耗人类聊天配额（同秒内 30 次 > 短窗 5、长窗 30）。
+            using var g = new CharacterScoreNoticeTests.Fixture();
+            using var stop2 = new CancellationTokenSource(); using var stream2 = new MemoryStream();
+            int frames2 = 0;
+            await using var sender2 = new GameConnectionSender(g.Owner, stream2, stop2, 0, (_, op, _, _, _) => { if (op == 1709) frames2++; });
+            var context2 = new GameConnectionContext(new(1, IPAddress.Loopback, stream2, stop2), g.Owner, g.Session, sender2);
+            var query2 = new SelfCharacterScoreProjection(snapshot => g.Calculate(snapshot), _ => null);
+            var delivery2 = new Delivery(); var log2 = new ServerLog(logs + "2");
+            var commands2 = new GameCommandRegistry(); new ChatHandler(new ChatService(new Store(), delivery2), null, log2, selfScore: query2).Register(commands2); commands2.Seal();
+            async Task Send2(string text) { await commands2.DispatchAsync(context2, new(1, (ushort)CmdPacketType.SEND_MESSAGE, Body(text))); await sender2.DrainAsync(); }
+            for (int i = 0; i < 30; i++) { await Send2("#cp-score/1 " + Nonce); }
+            That(frames2 == 1, "同刻连续机器查询只有一次过机器冷却并回帧");
+            for (int i = 0; i < 5; i++) await Send2("human" + i.ToString());
+            That(delivery2.Count == 5, "30 次机器查询后人类聊天短窗 5 条仍全部放行");
+            await Send2("human-over");
+            That(delivery2.Count == 5, "普通聊天第 6 条仍被人类限流拦截");
+        }
+        finally { TestFiles.DeleteDirectory(logs, true); try { TestFiles.DeleteDirectory(logs + "2", true); } catch { } }
     }
 
     static async Task Routing()

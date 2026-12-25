@@ -1,0 +1,202 @@
+{
+  "ElementDivisor": 220,
+  "ElementOffset": 1.0,
+  "BaseCalibration": 176.0,
+  "EquipmentFixedWeight": 0.96,
+  "WhiteElementDivisor": 220,
+  "SetPieceBp": 100,
+  "RarityBonusBp": [
+    0,
+    50,
+    100,
+    150,
+    250,
+    150,
+    200
+  ],
+  "IncludeAvatarInEquipmentBonus": true,
+  "IncludeGuildMedalInEquipmentBonus": true,
+  "IncludeTalismanRuneFlatPoints": true,
+  "EnableRefinementPanelBonus": true,
+  "EnableAmplificationGrowth": true,
+  "SetPieceMode": "SumThresholds",
+  "DefaultGradeThresholds": [
+    0,
+    3500,
+    9000,
+    23000,
+    40000,
+    65000,
+    85000,
+    400000,
+    600000,
+    850000
+  ],
+  "WulinThresholdOverrides": {
+    "0:1": 130000,
+    "2:2": 60000,
+    "5:2": 60000
+  },
+  "JobGradeOverrides": {
+    "1:4": [
+      0,
+      3100,
+      8100,
+      23000,
+      52000,
+      65000,
+      85000
+    ],
+    "1:2": [
+      0,
+      3000,
+      7700,
+      21000,
+      40000,
+      65000,
+      85000
+    ],
+    "7:4": [
+      0,
+      3100,
+      8100,
+      23000,
+      52000,
+      65000,
+      85000
+    ],
+    "7:2": [
+      0,
+      3000,
+      7700,
+      21000,
+      40000,
+      65000,
+      85000
+    ]
+  },
+  "JobKinds": {
+    "0:3": {
+      "Job": 0,
+      "GrowLow": 3,
+      "Kind": "FixedPhysical",
+      "PercentWeight": 0.5
+    },
+    "1:4": {
+      "Job": 1,
+      "GrowLow": 4,
+      "Kind": "FixedPhysical",
+      "PercentWeight": 0.5
+    },
+    "12:4": {
+      "Job": 12,
+      "GrowLow": 4,
+      "Kind": "FixedPhysical",
+      "PercentWeight": 0.5
+    },
+    "0:4": {
+      "Job": 0,
+      "GrowLow": 4,
+      "Kind": "FixedMagical",
+      "PercentWeight": 0.5
+    },
+    "3:4": {
+      "Job": 3,
+      "GrowLow": 4,
+      "Kind": "FixedMagical",
+      "PercentWeight": 0.5
+    },
+    "3:5": {
+      "Job": 3,
+      "GrowLow": 5,
+      "Kind": "FixedMagical",
+      "PercentWeight": 0.5
+    },
+    "4:1": {
+      "Job": 4,
+      "GrowLow": 1,
+      "Kind": "FixedMagical",
+      "PercentWeight": 0.5
+    },
+    "5:4": {
+      "Job": 5,
+      "GrowLow": 4,
+      "Kind": "FixedMagical",
+      "PercentWeight": 0.5
+    },
+    "8:5": {
+      "Job": 8,
+      "GrowLow": 5,
+      "Kind": "FixedMagical",
+      "PercentWeight": 0.5
+    },
+    "10:0": {
+      "Job": 10,
+      "GrowLow": 0,
+      "Kind": "FixedMagical",
+      "PercentWeight": 0.5
+    },
+    "12:2": {
+      "Job": 12,
+      "GrowLow": 2,
+      "Kind": "FixedMagical",
+      "PercentWeight": 0.5
+    },
+    "14:1": {
+      "Job": 14,
+      "GrowLow": 1,
+      "Kind": "FixedMagical",
+      "PercentWeight": 0.5
+    }
+  },
+  "AmplificationGrowthScale": 1.0,
+  "IncludeEmblems": true,
+  "IncludeGuardianGems": true,
+  "EnableUpgradePanelBonus": true,
+  "UpgradeWeaponAttackBonus": [
+    0,
+    15,
+    50,
+    103,
+    170,
+    251,
+    345,
+    452,
+    571,
+    701,
+    844,
+    997,
+    1161,
+    1335,
+    1520,
+    1715,
+    1920,
+    2135,
+    2359,
+    2594,
+    2837,
+    3090,
+    3352,
+    3623,
+    3904,
+    4193,
+    4490,
+    4797,
+    5112,
+    5436,
+    5768,
+    6109
+  ],
+  "MedalUpgradeStatPerLevel": 2,
+  "RefinementIndependentBonus": [
+    0,
+    42,
+    94,
+    156,
+    228,
+    310,
+    402,
+    504,
+    616
+  ]
+}

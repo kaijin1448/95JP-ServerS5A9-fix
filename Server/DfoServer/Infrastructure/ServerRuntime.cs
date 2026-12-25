@@ -81,6 +81,12 @@ internal static class ServerRuntime
         return File.Exists(path) ? File.OpenRead(path) : OpenShipped(logicalName);
     }
 
+    static Game.Characters.CombatPowerRules LoadCombatPowerRules(string? resourcesDirectory = null)
+    {
+        using var stream = OpenDefaultOrShipped("combat-power-rules.json", "DfoServer.Resources.combat-power-rules.json", resourcesDirectory);
+        return Game.Characters.CombatPowerRules.Load(stream);
+    }
+
     // 把实际生效的来源写进日志：改了外置文件却没生效时，能一眼看出读的是哪一份。
     static void LogResourceSource(ServerLog log, string stage, string shippedFile, string? resourcesDirectory = null)
     {
@@ -989,7 +995,9 @@ internal static class ServerRuntime
         var selfScore = new SelfCharacterScoreProjection(new Game.Characters.CharacterInvestmentService(itemResources.Items,
             itemResources.CharacterInvestmentMetadata, itemResources.CollectBoxes, itemResources.RandomOptions),
             new Game.Characters.CombatPowerService(itemResources.Items, itemResources.CharacterInvestmentMetadata,
-                stats, characters, itemResources.CollectBoxes));
+                stats, characters, itemResources.CollectBoxes, LoadCombatPowerRules(options.ResourcesDirectory),
+                itemResources.Refinement, itemResources.AmplificationGrowth,
+                itemResources.CharacterInvestmentMetadata.ReadEnchantEffects));
         IGameCommandModule[] modules =
         [
             new SessionHandler(projection, log),

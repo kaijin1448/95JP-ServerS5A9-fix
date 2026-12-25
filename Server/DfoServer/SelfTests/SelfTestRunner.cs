@@ -101,6 +101,7 @@ internal static class SelfTestRunner
         EquipmentInvestmentScoreTests.RunCore();
         CharacterInvestmentScoreTests.RunCore();
         CombatPowerTests.RunCore();
+        CombatPowerOfficialModelTests.RunCore();
         CharacterInvestmentMetadataTests.RunCore();
         DfoServer.Testing.Inventory.SpringTreasureDropTests.RunCore();
         ChronicleInvestmentTests.RunCore();

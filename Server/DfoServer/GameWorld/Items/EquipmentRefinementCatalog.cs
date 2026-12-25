@@ -11,6 +11,7 @@ internal sealed class EquipmentRefinementCatalog
     readonly double[] rarityWeights;
     readonly (int SuccessWeight, double MaterialWeight)[] levels;
     public int MaximumLevel { get; }
+    readonly int[] independentBonuses;
 
     public EquipmentRefinementCatalog(PvfArchive pvf) : this(pvf.ReadText("etc/upgrade_separate.etc")) { }
 
@@ -20,11 +21,17 @@ internal sealed class EquipmentRefinementCatalog
         var table = Numbers("table");
         var grades = Integers(PvfScript.Block(text, "item weights by grade"));
         rarityWeights = Numbers("item weights by rarity");
+        var effect = Numbers("separate upgrade effect");
         if (maximum.Length != 1 || maximum[0] is < 1 or > 127 || table.Length % 4 != 0 ||
             table.Length / 4 < maximum[0] || grades.Length == 0 || grades.Length % 3 != 0 ||
-            rarityWeights.Length == 0 || rarityWeights.Any(value => value <= 0))
+            rarityWeights.Length == 0 || rarityWeights.Any(value => value <= 0) ||
+            effect.Length < maximum[0] * 6 || effect.Length % 6 != 0)
             throw new InvalidDataException("PVF锻造表无效");
         MaximumLevel = maximum[0];
+        // PVF effect 行的布局是 RGB/显示标记、独立攻击、适用权重；第 4 个值是独立攻击的最小面板值。
+        // 该列来自 [separate upgrade effect]，不把 [table] 的成功率/材料倍率混进面板。
+        independentBonuses = Enumerable.Range(0, MaximumLevel)
+            .Select(level => checked((int)effect[level * 6 + 4])).ToArray();
         levels = new (int, double)[table.Length / 4];
         for (int i = 0; i < levels.Length; i++)
         {
@@ -50,6 +57,10 @@ internal sealed class EquipmentRefinementCatalog
         static int[] Integers(string values) => values.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
             .Select(value => int.Parse(value, CultureInfo.InvariantCulture)).ToArray();
     }
+
+    public int IndependentAttackBonus(byte level) => level == 0 ? 0 :
+        level <= independentBonuses.Length ? independentBonuses[level - 1] : independentBonuses[^1];
+
 
     public bool TryCost(ItemTemplate template, byte currentLevel, out RefinementCost cost)
     {

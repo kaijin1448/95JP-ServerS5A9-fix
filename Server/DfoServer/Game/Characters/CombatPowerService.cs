@@ -6,13 +6,20 @@ namespace DfoServer.Game.Characters;
 
 // 共享只读目录；按冻结快照计算官方风格战斗力，不持有角色、不访问网络/数据库。
 internal sealed class CombatPowerService(ItemCatalog items, CharacterInvestmentMetadataCatalog metadata,
-    CharacterStatComputer? stats, CharacterCatalog characters, CollectBoxCatalog? boxes = null)
+    CharacterStatComputer? stats, CharacterCatalog characters, CollectBoxCatalog? boxes = null,
+    CombatPowerRules? officialRules = null, EquipmentRefinementCatalog? refinement = null,
+    AmplificationGrowthCatalog? amplificationGrowth = null,
+    Func<int, ImmutableArray<CombatEffectRow>>? stackableEnchant = null)
 {
+    readonly CombatPowerRules officialRules = officialRules ?? CombatPowerRules.Default;
+
     public CombatPowerResult Calculate(CharacterInvestmentSnapshot snapshot) => Calculate(snapshot, false);
 
     public CombatPowerResult CalculateReworked(CharacterInvestmentSnapshot snapshot) => Calculate(snapshot, true);
 
-    CombatPowerResult Calculate(CharacterInvestmentSnapshot snapshot, bool reworked)
+    public CombatPowerResult CalculateOfficial(CharacterInvestmentSnapshot snapshot) => Calculate(snapshot, true, true);
+
+    CombatPowerResult Calculate(CharacterInvestmentSnapshot snapshot, bool reworked, bool official = false)
     {
         CharacterStats? level = null;
         try { level = stats?.ComputeLevelBaseStats(snapshot.Job, snapshot.GrowType, snapshot.Level); }
@@ -23,7 +30,8 @@ internal sealed class CombatPowerService(ItemCatalog items, CharacterInvestmentM
         catch (InvalidDataException) { /* 角色职业暂不可用时仍返回已有战力。 */ }
         var sources = reworked ? new CombatPowerSources(items.Talisman, items.Rune, () => ReadCollectBox(snapshot)) : null;
         return CombatPowerScore.Calculate(snapshot, level, items.Get, metadata.ReadCombatEffects,
-            metadata.ReadCombatEnchant, metadata.ReadCombatSetId, metadata.ReadCombatSetTiers, sources)
+            metadata.ReadCombatEnchant, metadata.ReadCombatSetId, metadata.ReadCombatSetTiers, sources,
+            official ? officialRules : null, refinement, amplificationGrowth, stackableEnchant)
             with { Profession = profession };
     }
 
