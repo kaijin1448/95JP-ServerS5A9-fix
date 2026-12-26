@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
+using System.Globalization;
 using PvfLib;
 
 namespace DfoServer.GameWorld.Items;
@@ -68,15 +69,54 @@ internal sealed class AmplifyUpgradeCatalog
     readonly ConcurrentDictionary<int, Lazy<AmplifyUse?>> uses = new();
     public AmplifyUpgradeRules Rules => rules.Value;
     public AmplifyUpgradeRules ReinforceRules => reinforceRules.Value;
+    // NPC脚本 [upgrade gold convert to material]（如红尾乔纳森476：10158964 100000）：
+    // key=NPC ID，value=折算材料物品ID与每单位材料抵多少金币。惰性加载，普通强化不触发。
+    public IReadOnlyDictionary<int, (int MaterialId, long UnitGold)> GoldConvertMaterials => goldConvertMaterials.Value;
+
+    static IReadOnlyDictionary<int, (int MaterialId, long UnitGold)> LoadGoldConvertMaterials(PvfArchive archive)
+    {
+        var result = new Dictionary<int, (int MaterialId, long UnitGold)>();
+        const string open = "[upgrade gold convert to material]";
+        const string close = "[/upgrade gold convert to material]";
+        foreach (var file in archive.Files)
+        {
+            string path = file.Path;
+            if (!path.StartsWith("npc/", StringComparison.OrdinalIgnoreCase) || !path.EndsWith(".npc", StringComparison.OrdinalIgnoreCase))
+                continue;
+            string fileName = path[(path.LastIndexOf('/') + 1)..];
+            string stem = fileName[..^4];
+            int under = stem.IndexOf('_');
+            string idPart = under > 0 ? stem[..under] : stem;
+            if (!int.TryParse(idPart, NumberStyles.None, CultureInfo.InvariantCulture, out int npcId) || npcId <= 0) continue;
+            string text;
+            try { text = archive.ReadText(path); } catch { continue; }
+            int start = text.IndexOf(open, StringComparison.OrdinalIgnoreCase);
+            if (start < 0) continue;
+            int end = text.IndexOf(close, start + open.Length, StringComparison.OrdinalIgnoreCase);
+            if (end < 0) continue;
+            var parts = text[(start + open.Length)..end].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length != 2 || !int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int materialId) ||
+                materialId <= 0 || !long.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out long unitGold) || unitGold <= 0)
+                throw new InvalidDataException("NPC金币折算材料配置无效: " + path);
+            result[npcId] = (materialId, unitGold);
+        }
+        return result.ToImmutableDictionary();
+    }
     public AmplifyUpgradeRules NewAmplifyRules => newAmplifyRules.Value;
     public ImmutableArray<LuckyAmplifyStep> Lucky => lucky.Value;
     public ImmutableArray<LuckyAmplifyStep> LuckyReinforce => luckyReinforce.Value;
     public UpgradeDestroyBonus CompanionBonus => companionBonus.Value;
 
+    readonly Lazy<IReadOnlyDictionary<int, (int MaterialId, long UnitGold)>> goldConvertMaterials;
+
     public AmplifyUpgradeCatalog(PvfArchive archive, IReadOnlyDictionary<int, string> stackable)
-        : this(path => new(archive.ReadTokens(path), archive.ResolveString), archive.ResolveString, stackable) { }
+        : this(path => new(archive.ReadTokens(path), archive.ResolveString), archive.ResolveString, stackable)
+    {
+        goldConvertMaterials = new(() => LoadGoldConvertMaterials(archive));
+    }
     internal AmplifyUpgradeCatalog(Func<string, PvfTokenDocument> read, Func<int, string> resolve, IReadOnlyDictionary<int, string> stackable)
     {
+        goldConvertMaterials = new(() => ImmutableDictionary<int, (int MaterialId, long UnitGold)>.Empty);
         this.read = read; this.resolve = resolve; this.stackable = stackable;
         rules = new(() => Parse(read("etc/amplifyupgrade.etc"), resolve));
         reinforceRules = new(() => Parse(read("etc/upgrade.etc"), resolve, reinforce: true));

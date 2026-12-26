@@ -250,6 +250,17 @@ public static class ServerApplication
                     finally { SqliteDatabaseBootstrap.ReleaseRuntimePool(); }
                     return 0;
                 }
+                if (Environment.GetEnvironmentVariable("S5A9_SELFTEST_ONLY") == "stone-convert-enhance")
+                {
+                    try
+                    {
+                        EnhancementTests.RunCore();
+                        AmplifyUpgradeTests.RunCore();
+                        StoneConvertEnhancementTests.RunResources(itemResources);
+                    }
+                    finally { SqliteDatabaseBootstrap.ReleaseRuntimePool(); }
+                    return 0;
+                }
                 try { await SelfTestRunner.RunAsync(towns, pvf, characters, itemResources); }
                 finally { SqliteDatabaseBootstrap.ReleaseRuntimePool(); }
                 return 0;

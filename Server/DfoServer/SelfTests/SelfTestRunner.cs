@@ -704,6 +704,7 @@ internal static class SelfTestRunner
         await MailboxTests.RunAsync(towns, characters, itemResources, pvf);
         DevelopmentAssetTests.RunResources(towns, itemResources);
         await BlackDiamondRechargeTests.RunResourcesAsync(towns, itemResources);
+        StoneConvertEnhancementTests.RunResources(itemResources);
         DevelopmentGmExtendedTests.RunResources(towns, itemResources, pvf, sharedQuests, characters);
         GmProgressManagementTests.RunResources(towns, pvf);
         GmSocialManagementTests.RunResources(towns, pvf, itemResources.Items);

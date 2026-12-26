@@ -30,9 +30,28 @@ internal sealed class InventoryAmplifyUpgradeService(ItemCatalog items, AmplifyU
         var utcNow = (clock ?? TimeProvider.System).GetUtcNow();
         long now = utcNow.ToUnixTimeSeconds();
         bool reinforce = request.Mode == EnhancementMode.Reinforce;
+        // 红尾乔纳森「精炼的时空石强化器」：Mode=Reinforce，MaterialSlot为无色虚拟槽358，包尾两个辅助字段为NPC ID与折算材料真实背包槽位。
+        // 只有NPC在PVF声明 [upgrade gold convert to material] 且该槽实物确为对应材料时才进入折算；其余辅助槽组合照旧拒绝。
+        (int MaterialId, long UnitGold)? convert = null;
+        InventoryItem? convertStone = null;
+        if (reinforce && source is null && request.ProtectionSlot == -1 &&
+            request.AuxiliarySlot0 > 0 && request.AuxiliarySlot1 >= 0 &&
+            upgrades.GoldConvertMaterials.TryGetValue(request.AuxiliarySlot0, out var convertRule))
+        {
+            var candidate = before.Find(new(InventoryListType.Main, request.AuxiliarySlot1));
+            if (candidate is { Uid: > 0, Core.Kind: ItemKind.Material } stone &&
+                stone.Core.ItemId == convertRule.MaterialId && stone.Core.Count > 0 &&
+                stone.Core.EquipmentLockId == 0 && !stone.IsExpired(now) &&
+                ItemSlotBoundService.Allows(before, stone.Position, stone.Core.Kind) &&
+                request.AuxiliarySlot1 != request.MaterialSlot)
+            {
+                convert = convertRule;
+                convertStone = stone;
+            }
+        }
         if (request.Mode is not (EnhancementMode.Amplify or EnhancementMode.LuckyAmplify or EnhancementMode.Reinforce) ||
             request.Target.List is not (InventoryListType.Main or InventoryListType.Equipment) || request.Target == sourcePosition ||
-            request.ProtectionSlot != -1 || request.AuxiliarySlot0 != -1 || request.AuxiliarySlot1 != -1 ||
+            request.ProtectionSlot != -1 || (convert is null && (request.AuxiliarySlot0 != -1 || request.AuxiliarySlot1 != -1)) ||
             target is null || target.Uid <= 0 ||
             target.Core.ItemId != request.TargetItemId || target.Core.Kind != ItemKind.Equipment || target.Core.IsRental ||
             target.Core.EquipmentLockId != 0 || target.IsExpired(now) ||
@@ -106,7 +125,19 @@ internal sealed class InventoryAmplifyUpgradeService(ItemCatalog items, AmplifyU
             reinforce ? EquipmentUpgradeKind.Reinforcement : EquipmentUpgradeKind.Amplification, now, includeCost: !portable);
         if (!lucky) failureWeight = 100000 - equipmentBonus.SuccessWeight(100000 - failureWeight, 100000);
         int count = portable || lucky ? 1 : step.MaterialCount;
-        int gold = portable || lucky ? 0 : equipmentBonus.GoldCost(rules.Gold(template, old));
+        int stoneCount = 0;
+        int gold;
+        if (convert is { } conv)
+        {
+            // 精炼的时空石数量 = ceil(普通强化金币费用 / 单位折算金币)（NPC表100000：354600→4、921960→10、2836800→29，与官服预览一致）。
+            if (!wallet || convertStone is null) return InventoryResult.Reject(RejectCode);
+            long baseGold = rules.Gold(template, old);
+            long units = (baseGold + conv.UnitGold - 1L) / conv.UnitGold;
+            if (units is < 1 or > int.MaxValue || convertStone.Core.Count < units) return InventoryResult.Reject(RejectCode);
+            stoneCount = (int)units;
+            gold = 0;
+        }
+        else gold = portable || lucky ? 0 : equipmentBonus.GoldCost(rules.Gold(template, old));
         int available = wallet ? checked((int)Math.Min(int.MaxValue, CurrencyWallet.Get(before, walletKind!.Value))) : source!.Core.Count;
         if (available < count || before.Gold < gold)
             return InventoryResult.Reject(RejectCode);
@@ -115,6 +146,12 @@ internal sealed class InventoryAmplifyUpgradeService(ItemCatalog items, AmplifyU
             : InventoryDeleteService.Plan(before, source!.Position, source.Core.ItemId, count);
         if (!spent.Accepted) return InventoryResult.Reject(RejectCode);
         var paid = spent.Plan!.After with { Gold = before.Gold - (uint)gold };
+        if (convertStone is { } stoneToSpend && stoneCount > 0)
+        {
+            var stonePaid = InventoryDeleteService.Plan(paid, stoneToSpend.Position, stoneToSpend.Core.ItemId, stoneCount);
+            if (!stonePaid.Accepted || stonePaid.Plan is null) return InventoryResult.Reject(RejectCode);
+            paid = stonePaid.Plan.After;
+        }
         byte penalty = lucky ? (byte)2 : rules.Penalty(template, old);
         InventoryItem? protection = null;
         AmplifyUse? protectionRule = null;
@@ -178,7 +215,7 @@ internal sealed class InventoryAmplifyUpgradeService(ItemCatalog items, AmplifyU
         }
         after.Validate(allocating: true);
         long? deadline = new[] { source?.ExpireTime ?? 0, target.ExpireTime, protectionSlot >= 0 ? protection!.ExpireTime : 0,
-            equipmentBonus.ExpiresAt ?? 0 }
+            convertStone?.ExpireTime ?? 0, equipmentBonus.ExpiresAt ?? 0 }
             .Where(value => value > 0).Select(value => (long?)value).Min();
         int remaining = wallet ? checked((int)CurrencyWallet.Get(paid, walletKind!.Value)) : source!.Core.Count - count;
         string reason = reinforce
