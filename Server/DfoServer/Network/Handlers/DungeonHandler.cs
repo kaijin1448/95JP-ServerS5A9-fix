@@ -652,7 +652,9 @@ internal sealed partial class DungeonHandler(ServerLog log, DungeonCatalog dunge
         if (receipt.PracticeInitialLoaded) await town.PracticeEntryAsync(context, receipt, beforeInformation: false);
         RaidCombatProjection.PostPreyDungeonTime(context, receipt);
         // 进入副本重建Actor后补发网吧特权buff，否则buff栏在副本内是空的。
-        await PcRoomBuffProjection.PostAsync(context, Guard);
+        // 1249史诗网吧特权带 allskill_levelup+1：只在本次副本运行的首次加载补发；过房/爬塔每层重发会让客户端
+        // 重算技能等级并反复弹「技能已被初始化」。
+        if (receipt.InitialLoaded) await PcRoomBuffProjection.PostAsync(context, Guard);
         AdventurerBenefitProjection.Post(context, force: true);
         town.GuildEconomy?.Post(context, force: true);
         await GuildTrainingProjection.PostAsync(context);

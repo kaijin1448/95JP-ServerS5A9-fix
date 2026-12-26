@@ -38,6 +38,12 @@ internal static class ActivityCalendarWireChecks
             int flagAt = checked((int)input.Position);
             byte flag = reader.ReadByte();
             That(flag <= 1, "目录扩展位只允许0或1");
+            if (id == 2483)
+            {
+                That(metadata == 1 && first == "" && second == "" && flag == 0,
+                    "礼遇购买入口2483仅为普通目录项");
+                if (!preserveOtherPages) continue;
+            }
             if (flag == 1)
             {
                 byte kind = reader.ReadByte(), style = reader.ReadByte();
@@ -83,16 +89,25 @@ internal static class ActivityCalendarWireChecks
             }
             rows.Add(payload[start..checked((int)input.Position)]);
         }
+        That(ids.Contains(2483), "完整活动目录必须包含礼遇购买入口2483");
         That(calendar.Contains(2484), "购买前后及重登均保留礼遇2484目录和可见日历页");
         if (doubleGold is { } expectedGold)
             That(calendar.Contains(64) == expectedGold, "黄金卡牌日历页按开关及时间边界出现或移除");
         if (expectedCalendar is not null)
             That(calendar.SetEquals(expectedCalendar), "日历完整对应当前实际启用活动，关闭活动不残留页面");
+        int stateStart = checked((int)input.Position);
+        int stateCount = reader.ReadByte();
+        for (int index = 0; index < stateCount; index++)
+        {
+            That(reader.ReadUInt16() != 2483, "礼遇购买入口2483不写入活动状态");
+            input.Position += 12 * sizeof(uint);
+        }
+        That(input.Position == input.Length, "活动状态段完整且无尾部");
         using var normalized = new MemoryStream();
         using var writer = new BinaryWriter(normalized);
         writer.Write(checked((ushort)rows.Count));
         foreach (byte[] row in rows) writer.Write(row);
-        writer.Write(payload.AsSpan(checked((int)input.Position)));
+        writer.Write(payload.AsSpan(stateStart));
         return normalized.ToArray();
     }
 }

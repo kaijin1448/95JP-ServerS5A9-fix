@@ -19,7 +19,7 @@ using DfoServer.Testing;
 
 namespace DfoServer;
 
-// 城内换区清场的三种临时模式及参考服帧序回归：3/22(本人) → 23 → 24，无 1707；仅对实际在场 peer 发 02。
+// 城内换区清场的三种临时模式及帧序回归：本人 23 → 24（对齐 M 参考实现/城镇切图合同），无 3/22 前置、无 1707；仅对实际在场 peer 发 02。
 internal static class TownTravelClearTests
 {
     public static async Task RunAsync(TownCatalog towns, CharacterCatalog characters, ItemResources items)
@@ -30,8 +30,8 @@ internal static class TownTravelClearTests
         try
         {
             await NoPeerAsync();
-            await KnownPeerAsync(mode: "forget", expectedSelf: [3, 22, 23, 24, 2, 3, 23, 22], expectResentActor: true);
-            await KnownPeerAsync(mode: "preserve", expectedSelf: [3, 22, 23, 24, 3, 23, 22], expectResentActor: false);
+            await KnownPeerAsync(mode: "forget", expectedSelf: [23, 24, 2, 3, 23, 22], expectResentActor: true);
+            await KnownPeerAsync(mode: "preserve", expectedSelf: [23, 24, 3, 23, 22], expectResentActor: false);
             await DeleteModeAsync();
             await NewPeerOnlyAsync();
             await PeerLeaveAsync();
@@ -54,11 +54,11 @@ internal static class TownTravelClearTests
             TestCheck.That(route is not null, "同城镇换区夹具找到实际可走区域");
             await rig.TravelAsync(rig.A, route!.Value);
             var frames = rig.Added(rig.A, start);
-            TestCheck.That(frames.Select(frame => (int)frame.Opcode).SequenceEqual(new[] { 3, 22, 23, 24 }),
-                "无人在场时本人只收官方进区簇 3/22/23/24，不含 1707/02/06");
+            TestCheck.That(frames.Select(frame => (int)frame.Opcode).SequenceEqual(new[] { 23, 24 }),
+                "无人在场时本人只收进区簇 23/24，不含 3/22/1707/02/06");
             TestCheck.That(rig.LogEntries("town_area_enter_order").Last().GetProperty("Order")
-                .EnumerateArray().Select(value => value.GetUInt16()).SequenceEqual(new ushort[] { 3, 22, 23, 24 }),
-                "town_area_enter_order 记录实际发给本人的 3/22/23/24 顺序");
+                .EnumerateArray().Select(value => value.GetUInt16()).SequenceEqual(new ushort[] { 23, 24 }),
+                "town_area_enter_order 记录实际发给本人的 23/24 顺序");
             var clear = rig.LogEntries("town_travel_clear").Last();
             TestCheck.That(clear.GetProperty("Mode").GetString() == "preserve" &&
                 clear.GetProperty("Effective").GetString() == "preserve" &&
@@ -81,7 +81,7 @@ internal static class TownTravelClearTests
             await rig.TravelAsync(rig.A, route.Value);
             var frames = rig.Added(rig.A, start);
             TestCheck.That(frames.Select(frame => (int)frame.Opcode).SequenceEqual(expectedSelf),
-                "同伴在场时 3/22 仍在 23 之前，且没有 1707：" + mode + " actual=" +
+                "同伴在场时本人仍是 23/24 且没有 1707：" + mode + " actual=" +
                 string.Join(",", frames.Select(frame => frame.Opcode)) + " target=" + route.Value.Target);
             TestCheck.That(frames.Count(frame => frame.Opcode == 2) == (expectResentActor ? 1 : 0),
                 (expectResentActor ? "forget 对已知同伴重投 02" : "preserve 保留已知表，对已知同伴不重投 02") +
@@ -106,8 +106,8 @@ internal static class TownTravelClearTests
             var start = rig.Count(rig.A);
             await rig.TravelAsync(rig.A, route.Value);
             var frames = rig.Added(rig.A, start);
-            TestCheck.That(frames.Select(frame => (int)frame.Opcode).SequenceEqual(new[] { 6, 3, 22, 23, 24, 2, 3, 23, 22 }),
-                "delete 模式先按 v2.6.9 发 06，再发 3/22/23/24 与重投 02");
+            TestCheck.That(frames.Select(frame => (int)frame.Opcode).SequenceEqual(new[] { 6, 23, 24, 2, 3, 23, 22 }),
+                "delete 模式先按 v2.6.9 发 06，再发 23/24 与重投 02");
             TestCheck.That(rig.LogEntries("town_travel_clear").Last().GetProperty("Effective").GetString() == "delete",
                 "town_travel_clear 记录 delete 实际生效");
         }

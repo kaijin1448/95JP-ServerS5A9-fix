@@ -1,5 +1,6 @@
 using static DfoServer.Testing.TestCheck;
 using System.Buffers.Binary;
+using System.Collections.Immutable;
 using System.Text.Json;
 using DfoServer.Infrastructure;
 using DfoServer.Game.Inventory.Models;
@@ -363,6 +364,7 @@ internal static partial class CashShopTests
             "unknown cash shop commodity is rejected without a charge");
         VerifyFullRewards(repo, owner, character.Slot, towns, resources);
         VerifyAuctionCouponPurchases(character, resources);
+        VerifyBlackDiamondMembershipStacking(character, resources);
         VerifyAvatars(towns, resources);
         VerifyRepeatedAbilityCasePurchase(repo, owner, towns, resources);
         VerifyBuyRestrictions(repo, owner, character, resources);
@@ -493,6 +495,78 @@ internal static partial class CashShopTests
             "已有待改名资格不得重复扣款");
         That(repository.LoadCharacter(owner, current.Slot).Revision == current.Revision,
             "资格冲突整笔回滚角色版本与费用");
+    }
+
+    internal static void RunBlackDiamondMembershipTest(TownCatalog towns, CharacterCatalog characters, ItemResources resources)
+    {
+        string path = Path.Combine(Path.GetTempPath(), "s5a9-cash-bd-" + Guid.NewGuid().ToString("N"), "game.db");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var repo = new CharacterRepository(path);
+        var owners = new AccountOwners();
+        using var owner = owners.Acquire("cash-shop", () => { });
+        var character = repo.Create(owner, new("CashShop", towns.Room, towns.InitialReturn)
+        {
+            Job = 0,
+            Skills = characters.Get(0).Skills,
+            Inventory = InventoryRewardGrantService.CreateStarter(characters.Get(0)) with { Expansion = 24 }
+        }) with
+        {
+            Inventory = InventoryRewardGrantService.CreateStarter(characters.Get(0)) with
+            {
+                Expansion = 24,
+                AccountWallet = AccountWallet.Empty.Set(CurrencyKind.Cera, 100_000)
+            }
+        };
+        VerifyBlackDiamondMembershipStacking(character, resources);
+    }
+
+    static void VerifyBlackDiamondMembershipStacking(Character character, ItemResources resources)
+    {
+        var now = new DateTimeOffset(2026, 12, 26, 0, 0, 0, TimeSpan.Zero);
+        long Base() => now.ToUnixTimeSeconds();
+        var shop = CashShopCatalog.Parse("[premium]\n" +
+            "700901 2681079 1 0 0 2000 0 0 0\n" +
+            "700902 2681078 1 0 0 500 0 0 0\n" +
+            "700903 2681080 1 0 0 9000 0 0 0");
+        var service = new InventoryCashShopService(resources.Items, shop, resources.GoldLimits, resources.EpicPieces, resources.Cargo,
+            contracts: resources.Contracts);
+        var first = service.Buy(character, new(0, [new(700901, 0)]), out _, now);
+        That(first.Accepted && first.Plan is not null, "黑钻会员首次购买可规划");
+        var afterFirst = first.Plan!.After;
+        var titles1 = afterFirst.Items.Where(i => i.Core.ItemId == 2681079 && i.Core.Kind == ItemKind.Equipment).ToArray();
+        That(titles1.Length == 1 && titles1[0].ExpireTime == Base() + 30L * 86400 &&
+            afterFirst.AccountWallet.ContractExpiry(56) == Base() + 30L * 86400,
+            "黑钻会员首次购买：一件30天称号 + 账号黑钻时长30天");
+        var secondNow = now.AddDays(5);
+        var second = service.Buy(character with { Inventory = afterFirst }, new(0, [new(700901, 0)]), out _, secondNow);
+        That(second.Accepted && second.Plan is not null, "黑钻会员二次购买可规划");
+        var afterSecond = second.Plan!.After;
+        var titles2 = afterSecond.Items.Where(i => i.Core.ItemId == 2681079).ToArray();
+        That(titles2.Length == 1 && titles2[0].ExpireTime == Base() + 60L * 86400 &&
+            afterSecond.AccountWallet.ContractExpiry(56) == Base() + 60L * 86400,
+            "黑钻会员二次购买：不新增称号，称号与会员时长都从原到期叠加到60天");
+        var bookSlot = DfoServer.Game.Titles.TitleBookService.Slot(0, 0);
+        var inBook = afterSecond with
+        {
+            Items = afterSecond.Items.Select(i => i.Core.ItemId == 2681079 ? i with { Position = bookSlot } : i).ToImmutableArray()
+        };
+        var third = service.Buy(character with { Inventory = inBook }, new(0, [new(700901, 0)]), out _, now.AddDays(10));
+        var afterThird = third.Plan!.After;
+        var titles3 = afterThird.Items.Where(i => i.Core.ItemId == 2681079).ToArray();
+        That(third.Accepted && titles3.Length == 1 && titles3[0].ExpireTime == Base() + 90L * 86400 &&
+            afterThird.AccountWallet.ContractExpiry(56) == Base() + 90L * 86400,
+            "黑钻会员称号在称号簿中同样延长期限并叠加会员时长");
+        // 7天版加入同一时长池，仍只保留那一件同系列称号。
+        var fourth = service.Buy(character with { Inventory = afterThird }, new(0, [new(700902, 0)]), out _, now.AddDays(11));
+        var afterFourth = fourth.Plan!.After;
+        That(fourth.Accepted && afterFourth.Items.Count(i => i.Core.ItemId is 2681079 or 2681078) == 1 &&
+            afterFourth.Items.Single(i => i.Core.ItemId == 2681079).ExpireTime == Base() + 97L * 86400 &&
+            afterFourth.AccountWallet.ContractExpiry(56) == Base() + 97L * 86400,
+            "7天版并入同一黑钻时长与同一称号，不新增第二件称号");
+        // 永久版暂不合并：不写黑钻契约，仍按普通称号发放。
+        var permanent = service.Buy(character, new(0, [new(700903, 0)]), out _, now);
+        That(permanent.Accepted && permanent.Plan!.After.AccountWallet.ContractExpiry(56) == 0 &&
+            permanent.Plan.After.Items.Any(i => i.Core.ItemId == 2681080), "永久版称号购买不合并会员时长，保持普通发放");
     }
 
     static void VerifyAuctionCouponPurchases(Character character, ItemResources resources)

@@ -14,6 +14,8 @@ internal sealed record FormalDungeonReceipt(Character Character, long Generation
     public DungeonSkillSwitchInput? SkillSwitchInput { get; init; }
     public DungeonPracticeTransition? Practice { get; init; }
     public bool PracticeInitialLoaded { get; init; }
+    // 副本运行对象的首次真实加载（进副本第一间/首层）。过房、塔层不重置。
+    public bool InitialLoaded { get; init; }
     public TimeProvider? BattlePassMissionClock { get; init; }
     public ImmutableArray<InventorySlot> FatigueEnergySlots { get; init; } = [];
     public bool LostLandStarted { get; init; }

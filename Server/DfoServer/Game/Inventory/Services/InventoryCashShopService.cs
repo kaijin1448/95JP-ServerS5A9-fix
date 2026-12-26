@@ -1,7 +1,10 @@
+using System.Collections.Frozen;
 using System.Collections.Immutable;
 using DfoServer.Game.Characters;
 using DfoServer.Game.Currency;
+using DfoServer.Game.Dungeons;
 using DfoServer.Game.Inventory.Models;
+using DfoServer.Game.Titles;
 using DfoServer.GameWorld.Items;
 using DfoServer.Game.Settings;
 
@@ -29,6 +32,35 @@ internal sealed partial class InventoryCashShopService(ItemCatalog catalog, Cash
     {
         get => debug.IgnoreCashShopUsablePeriod;
         set => debug.IgnoreCashShopUsablePeriod = value;
+    }
+
+    // 黑钻会员称号（7天/30天系列）：多次购买统一累计账号黑钻时长(契约56)，称号只延长/保留一件；永久版(2681080)暂不合并。
+    static readonly FrozenDictionary<int, int> BlackDiamondMembershipDays = new Dictionary<int, int>
+    { [2681079] = 30, [2681078] = 7, [26154] = 30 }.ToFrozenDictionary();
+
+    (InventorySnapshot Paid, bool Extended) AccumulateBlackDiamondMembership(InventorySnapshot inventory, int itemId, int days, DateTimeOffset now)
+    {
+        long nowSeconds = now.ToUnixTimeSeconds();
+        long duration = checked((long)days * 86400);
+        var wallet = inventory.AccountWallet.ActivateContract(CardMembership.BlackDiamondType, duration, now);
+        InventoryItem? target = null;
+        foreach (var item in inventory.Items)
+        {
+            if (item.ExpireTime <= 0 || !BlackDiamondMembershipDays.ContainsKey(item.Core.ItemId)) continue;
+            if (!(TitleBookService.IsBook(item.Position.List) ||
+                  item.Position.List is InventoryListType.Main or InventoryListType.Equipment)) continue;
+            if (!catalog.TryGet(item.Core.ItemId, out var template) || template.EquipmentSlot != 13) continue;
+            bool preferred = item.Core.ItemId == itemId;
+            if (target is null || preferred && target.Core.ItemId != itemId)
+                target = item;
+            else if (preferred == (target.Core.ItemId == itemId) && item.Position.List == InventoryListType.Equipment && target.Position.List != InventoryListType.Equipment)
+                target = item;
+        }
+        if (target is null) return (inventory with { AccountWallet = wallet }, false);
+        long start = Math.Max(nowSeconds, target.ExpireTime);
+        long expires = Math.Min(checked(start + duration), ItemExpiration.MaximumUnixTime);
+        var updated = target with { Core = target.Core with { ExpireTime = (int)expires } };
+        return (inventory with { Items = inventory.Items.Replace(target, updated), AccountWallet = wallet }, true);
     }
 
     public InventoryResult Buy(Character character, CashShopPurchaseRequest request, out CashShopPurchaseReceipt? receipt,
@@ -315,7 +347,23 @@ internal sealed partial class InventoryCashShopService(ItemCatalog catalog, Cash
                     foreach (var avatar in packageAvatars) Deadline(avatar.ExpireTime);
                 }
                 else if (!automaticRename && !devilProduct && !privilegeProduct && !certificateProduct && !deluxeProduct)
-                    rewards.Add(new(product.ItemId, product.Count));
+                {
+                    if (BlackDiamondMembershipDays.TryGetValue(product.ItemId, out int membershipDays))
+                    {
+                        if (product.Count != 1) return InventoryResult.Reject(17) with { RejectReason = "black_diamond_count" };
+                        try
+                        {
+                            var stacked = AccumulateBlackDiamondMembership(paid, product.ItemId, membershipDays, now);
+                            paid = stacked.Paid;
+                            if (!stacked.Extended) rewards.Add(new(product.ItemId, 1));
+                        }
+                        catch (Exception error) when (error is OverflowException or InvalidDataException or ArgumentOutOfRangeException)
+                        {
+                            return InventoryResult.Reject(17) with { RejectReason = "black_diamond_stack" };
+                        }
+                    }
+                    else rewards.Add(new(product.ItemId, product.Count));
+                }
             }
             if (total > int.MaxValue || gold > int.MaxValue || winPoints > int.MaxValue)
                 return InventoryResult.Reject(17);

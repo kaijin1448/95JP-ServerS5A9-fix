@@ -21,6 +21,7 @@ internal static class AdventurerBenefitProjection
     // 06E1/06E2 是回归活动的两条 NOTI，只在账号具备回归资格时出现；随 Post 发布。
     public static bool Post(GameConnectionContext context, bool clear = false, bool force = false)
     {
+        // 幸运职业名单(1057)只在选角/配置变化时发一次：每张图重发会让客户端重算四叶草技能+1并弹「技能已被初始化」。
         PostLucky(context);
         var identity = context.Session.PlanReturningAdventurerIdentity(force);
         var progress = context.Session.PlanReturningAdventurerProgress(force);

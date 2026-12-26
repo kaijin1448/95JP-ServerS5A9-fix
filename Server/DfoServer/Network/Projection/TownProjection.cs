@@ -128,7 +128,7 @@ internal sealed partial class TownProjection(TownCatalog towns, CharacterStatCom
         long promotionRevision = events?.PromotionRevision ?? 0;
         long calendarRevision = context.ServerEvents?.CalendarRevision ?? 0;
         var openEvents = BeastChannel.EntryEvents(true, DfoServer.Game.Raids.RaidEntryEvents.OpenEvents(RaidWindows, now));
-        openEvents = [.. openEvents, PrivilegeServicePackets.WindowEventId];
+        openEvents = [.. openEvents, PrivilegeServicePackets.WindowEventId, PrivilegeServicePackets.PurchaseEventId];
         bool seriaLuck = events?.Read(ServerEventService.SeriaLuckId).Active ?? true;
         bool hongbao = events?.Read(ServerEventService.GuildHongbaoId).Active ?? true;
         bool jonathan = events?.Read(ServerEventService.JonathanVisibilityId).Active ?? true;
@@ -696,15 +696,10 @@ internal sealed partial class TownProjection(TownCatalog towns, CharacterStatCom
             NewTown = receipt.Character.Position.Town, NewArea = receipt.Character.Position.Area
         });
         await TrainingSkillsAsync(context, canSend: CanSend, skills: learning, enteringArea: true);
-        // 参考服城内换区簇是 3(本人) → 22(本人) → 23 → 24；3/22 必须在 23 之前，且不再发 1707。
+        // 对齐 M 参考实现(square5a9 TownProjection.TravelCoreAsync/LocationAsync)与《城镇切图》合同：
+        // 同城换区只发 23(USER_AREA) → 24(AREA_USERS)（+入房可选 1379）；不再先补 3(USER_STATE state0)/22(USER_POSITION)。
+        // 那两条是选角/回城合同；S 之前多发与匹配客户端不符（老大反馈城镇过图反复弹「技能已被初始化」）。
         List<ushort>? areaEnterOrder = sameTownAreaSwitch ? [] : null;
-        if (sameTownAreaSwitch)
-        {
-            await context.Notify(NotiPacketType.USER_STATE, TownPackets.ActorState(receipt.Character.Id), "area_switch_state", CanSend);
-            await context.Notify(NotiPacketType.USER_POSITION, TownPackets.Position(receipt.Character, false), "area_switch_position", CanSend);
-            areaEnterOrder!.Add((ushort)NotiPacketType.USER_STATE);
-            areaEnterOrder.Add((ushort)NotiPacketType.USER_POSITION);
-        }
         bool published = await LocationAsync(context, receipt.Character, canSend: CanSend, confirmArea: confirmArea,
             userArea: userArea, zeroDirection: true, order: areaEnterOrder, areaUsers: true);
         if (sameTownAreaSwitch)

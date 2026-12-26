@@ -8,6 +8,9 @@ internal static class PrivilegeServicePackets
     // 00A72150在创建礼遇窗口前检查该目录项，与是否已经购买分开。
     public const ushort WindowEventId = 2484;
 
+    // ARAD 00A713F6 查到 2483 且 1644.status == 2 时才给礼遇窗口 +220h 控件传 1。
+    public const ushort PurchaseEventId = 2483;
+
     // 公共派发先消费success及失败error:u16，00978C80随后仍固定读取私有i32。
     public static byte[] RewardCommitted() => [1, 0, 0, 0, 0];
     public static byte[] RewardCapacityRejected() => [0, 0, 0, 3, 0, 0, 0];

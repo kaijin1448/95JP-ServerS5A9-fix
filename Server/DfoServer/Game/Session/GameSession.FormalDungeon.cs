@@ -2054,6 +2054,7 @@ internal sealed partial class GameSession
         return new(Selected!, owner.Generation, SelectionEpoch, dungeon.Entry with { StartMap = snapshot.CurrentMap }, snapshot, monsters, dungeon.MapSeed)
         {
             SkillSwitchInput = dungeon.SkillSwitchInput,
+            InitialLoaded = dungeon.Run.LastLoadingFact is { IsInitialLoading: true },
             RoomLoadingIdentity = snapshot.Phase == SinglePlayerDungeonPhase.Loading
                 ? snapshot.Identity : dungeon.Run.LastLoadingFact?.Identity,
             PassiveItems = dungeon.Ground.CurrentPassiveItems(),

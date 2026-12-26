@@ -422,7 +422,8 @@ internal sealed partial class DungeonHandler
                 foreach (ushort member in notice.AntonRejoinDeaths)
                     await context.Notify(NotiPacketType.DIE_STATE, DungeonPackets.CharacterLife(member, (byte)0), "anton_rejoin_dead_member", Current);
                 // 组队副本加载确认同样重建Actor，按当前网吧身份补发特权buff。
-                await PcRoomBuffProjection.PostAsync(context, Current);
+                // 1249带 allskill_levelup+1：只在首次加载补发，过房/塔层重发会弹「技能已被初始化」。
+                if (scene.InitialLoaded) await PcRoomBuffProjection.PostAsync(context, Current);
                 AdventurerBenefitProjection.Post(context, force: true);
                 town.GuildEconomy?.Post(context, force: true);
                 await GuildTrainingProjection.PostAsync(context);
