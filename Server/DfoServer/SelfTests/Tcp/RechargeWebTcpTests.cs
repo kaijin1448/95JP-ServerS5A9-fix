@@ -91,6 +91,10 @@ internal static class RechargeWebTcpTests
                 "黑钻开通后补发56契约横幅，与疲劳刷新各自独立");
             foreach (byte kind in new byte[] { 0, 1 })
                 That(peer.Expect(0, 2).Body[0] == kind, "黑钻刷新沿当前Actor到Player包序，不用旧版窗口刷新替代");
+            var titleDelta = peer.Expect(0, 14).Body;
+            That(titleDelta[0] == 0 && U16(titleDelta, 1) == 1 &&
+                titleDelta.AsSpan().IndexOf(BitConverter.GetBytes(2681079)) >= 0,
+                "网页开通黑钻后即时推送主背包2681079称号差量，称号期限同步更新");
             await Post("status", new { ticket = ticket.Token, ticketKey = ticket.Key }, 409);
             That(fixture.Snapshot("SELECT * FROM account_wallets ORDER BY account") +
                 fixture.Snapshot("SELECT * FROM account_currency_balances ORDER BY account,currency_kind") == before,

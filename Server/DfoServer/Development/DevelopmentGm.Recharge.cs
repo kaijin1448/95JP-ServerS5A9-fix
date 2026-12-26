@@ -4,13 +4,16 @@ using DfoServer.Game.Characters;
 using DfoServer.Game.Currency;
 using DfoServer.Game.Dungeons;
 using DfoServer.Game.Inventory.Models;
+using DfoServer.Game.Inventory.Services;
 using DfoServer.Game.Session;
+using DfoServer.GameWorld.Items;
 
 namespace DfoServer.Development;
 
 internal static partial class DevelopmentGm
 {
-    static string Recharge(ICharacterRepository repository, AccountOwners owners, GameSession? live, DevelopmentRequest request)
+    static string Recharge(ICharacterRepository repository, AccountOwners owners, GameSession? live, DevelopmentRequest request,
+        ItemCatalog? itemCatalog = null)
     {
         // 账号钱包仍通过现有角色资产事务保存；只读名册，不加载无关角色的完整库存。
         string name = live?.Selected?.Name ?? (live?.Roster() ?? WithLease(owners, request.Account, repository.ListRoster)).FirstOrDefault()?.Name ??
@@ -33,13 +36,14 @@ internal static partial class DevelopmentGm
         else
         {
             long seconds = int.Parse(request.Args[1], CultureInfo.InvariantCulture) * 86400L;
+            var now = DateTimeOffset.UtcNow;
             character = Target(live, owners, repository, target, false, (owner, current) =>
             {
                 long expires;
                 try
                 {
                     expires = current.Inventory.AccountWallet.ActivateContract(CardMembership.BlackDiamondType,
-                        seconds, DateTimeOffset.UtcNow).ContractExpiry(CardMembership.BlackDiamondType);
+                        seconds, now).ContractExpiry(CardMembership.BlackDiamondType);
                 }
                 catch (OverflowException)
                 {
@@ -47,9 +51,18 @@ internal static partial class DevelopmentGm
                 }
                 // 累加和保存都在原账号owner内；既有会员入口保留疲劳补发、待确认业务门禁及同事务提交。
                 if (live is null)
+                {
                     repository.SetCardMembership(owner, name, CardMembershipKind.BlackDiamond, expires);
+                    var committed = repository.LoadCharacter(owner, current.Slot);
+                    var sync = InventoryCashShopService.PlanBlackDiamondTitleSync(committed, itemCatalog, now);
+                    if (sync is { Changed: true })
+                        InventoryService.Commit(repository, owner, committed, new(true, 0, sync));
+                }
                 else
+                {
                     live.SetCardMembership(name, CardMembershipKind.BlackDiamond, expires);
+                    live.CommitRechargeTitleSync(itemCatalog, now);
+                }
                 return repository.LoadCharacter(owner, current.Slot);
             });
         }

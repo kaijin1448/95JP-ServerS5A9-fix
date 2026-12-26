@@ -602,6 +602,9 @@ internal sealed class GameProtocolHandler(ServerOptions options, LoginHandler lo
                         if (context.BoosterUses is { } boosterUses) await boosterUses.RefreshAsync();
                         await context.Dazzlement.RefreshAsync();
                         if (context.Premiums is { } premiums) await premiums.RefreshAsync();
+                        // 充值网页黑钻刚提交的会员称号期限：沿当前命令门禁补发背包差量，客户端tooltip无需重选即可看到新时长。
+                        if (inventory is not null && session.TakeRechargeInventoryProjection() is { } rechargeInventory)
+                            await inventory.RefreshAsync(context, rechargeInventory);
                         // 490的未勾选状态也会检查会员资格，必须在1760初始化网吧128之后发送。
                         if (context.PcRoom is { } pcRoom) await pcRoom.RefreshAsync();
                         if (cubeConsumption is not null) await cubeConsumption.RefreshAsync();

@@ -563,6 +563,18 @@ internal static partial class CashShopTests
             afterFourth.Items.Single(i => i.Core.ItemId == 2681079).ExpireTime == Base() + 97L * 86400 &&
             afterFourth.AccountWallet.ContractExpiry(56) == Base() + 97L * 86400,
             "7天版并入同一黑钻时长与同一称号，不新增第二件称号");
+        // 称号曾被外部路径拉开差距时，下次购买与累计后的契约56重新对齐。
+        var driftedTitle = afterFourth.Items.Single(i => i.Core.ItemId == 2681079);
+        var drifted = afterFourth with
+        {
+            Items = afterFourth.Items.Replace(driftedTitle, driftedTitle with { Core = driftedTitle.Core with { ExpireTime = (int)(Base() + 5L * 86400) } })
+        };
+        var realigned = service.Buy(character with { Inventory = drifted }, new(0, [new(700901, 0)]), out _, now.AddDays(12));
+        var afterRealigned = realigned.Plan!.After;
+        That(realigned.Accepted && afterRealigned.Items.Count(i => i.Core.ItemId is 2681079 or 2681078) == 1 &&
+            afterRealigned.Items.Single(i => i.Core.ItemId == 2681079).ExpireTime == Base() + 127L * 86400 &&
+            afterRealigned.AccountWallet.ContractExpiry(56) == Base() + 127L * 86400,
+            "称号期限漂移后商城购买重新与累计会员时长对齐");
         // 永久版暂不合并：不写黑钻契约，仍按普通称号发放。
         var permanent = service.Buy(character, new(0, [new(700903, 0)]), out _, now);
         That(permanent.Accepted && permanent.Plan!.After.AccountWallet.ContractExpiry(56) == 0 &&

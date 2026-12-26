@@ -168,7 +168,7 @@ internal static partial class DevelopmentGm
                 var rechargeSession = find(request.Account);
                 string RechargeAndRefresh()
                 {
-                    var result = Recharge(repository, owners, rechargeSession, request);
+                    var result = Recharge(repository, owners, rechargeSession, request, items ?? catalog?.Resources.Items);
                     if (request.Action == DevelopmentAction.Recharge && request.Args[0] != "cera")
                         refreshFatigue?.Invoke(request.Account);
                     return result;

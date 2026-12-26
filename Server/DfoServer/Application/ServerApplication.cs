@@ -238,6 +238,18 @@ public static class ServerApplication
             var characters = Load("Character resources", () => CharacterCatalog.Load(pvf, itemResources.Items));
             if (command.Kind == ServerCommandKind.SelfTest)
             {
+                // 定向自测入口：S5A9_SELFTEST_ONLY=black-diamond-recharge 只跑黑钻充值/商城叠加相关用例（避开本地既有普雷首错阻塞）。
+                if (Environment.GetEnvironmentVariable("S5A9_SELFTEST_ONLY") == "black-diamond-recharge")
+                {
+                    try
+                    {
+                        DevelopmentAssetTests.RunCore();
+                        DfoServer.Testing.Inventory.CashShopTests.RunBlackDiamondMembershipTest(towns, characters, itemResources);
+                        await BlackDiamondRechargeTests.RunResourcesAsync(towns, itemResources);
+                    }
+                    finally { SqliteDatabaseBootstrap.ReleaseRuntimePool(); }
+                    return 0;
+                }
                 try { await SelfTestRunner.RunAsync(towns, pvf, characters, itemResources); }
                 finally { SqliteDatabaseBootstrap.ReleaseRuntimePool(); }
                 return 0;

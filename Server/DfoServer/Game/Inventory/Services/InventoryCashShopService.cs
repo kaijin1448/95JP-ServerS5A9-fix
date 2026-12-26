@@ -35,32 +35,63 @@ internal sealed partial class InventoryCashShopService(ItemCatalog catalog, Cash
     }
 
     // 黑钻会员称号（7天/30天系列）：多次购买统一累计账号黑钻时长(契约56)，称号只延长/保留一件；永久版(2681080)暂不合并。
+    internal const int DefaultBlackDiamondTitleId = 2681079;
     static readonly FrozenDictionary<int, int> BlackDiamondMembershipDays = new Dictionary<int, int>
     { [2681079] = 30, [2681078] = 7, [26154] = 30 }.ToFrozenDictionary();
 
-    (InventorySnapshot Paid, bool Extended) AccumulateBlackDiamondMembership(InventorySnapshot inventory, int itemId, int days, DateTimeOffset now)
+    static InventoryItem? FindBlackDiamondMembershipTitle(InventorySnapshot inventory, ItemCatalog? catalog, int preferredItemId)
     {
-        long nowSeconds = now.ToUnixTimeSeconds();
-        long duration = checked((long)days * 86400);
-        var wallet = inventory.AccountWallet.ActivateContract(CardMembership.BlackDiamondType, duration, now);
         InventoryItem? target = null;
         foreach (var item in inventory.Items)
         {
             if (item.ExpireTime <= 0 || !BlackDiamondMembershipDays.ContainsKey(item.Core.ItemId)) continue;
             if (!(TitleBookService.IsBook(item.Position.List) ||
                   item.Position.List is InventoryListType.Main or InventoryListType.Equipment)) continue;
-            if (!catalog.TryGet(item.Core.ItemId, out var template) || template.EquipmentSlot != 13) continue;
-            bool preferred = item.Core.ItemId == itemId;
-            if (target is null || preferred && target.Core.ItemId != itemId)
+            if (catalog is not null && (!catalog.TryGet(item.Core.ItemId, out var template) || template.EquipmentSlot != 13)) continue;
+            bool preferred = item.Core.ItemId == preferredItemId;
+            if (target is null || preferred && target.Core.ItemId != preferredItemId)
                 target = item;
-            else if (preferred == (target.Core.ItemId == itemId) && item.Position.List == InventoryListType.Equipment && target.Position.List != InventoryListType.Equipment)
+            else if (preferred == (target.Core.ItemId == preferredItemId) && item.Position.List == InventoryListType.Equipment && target.Position.List != InventoryListType.Equipment)
                 target = item;
         }
+        return target;
+    }
+
+    (InventorySnapshot Paid, bool Extended) AccumulateBlackDiamondMembership(InventorySnapshot inventory, int itemId, int days, DateTimeOffset now)
+    {
+        long duration = checked((long)days * 86400);
+        var wallet = inventory.AccountWallet.ActivateContract(CardMembership.BlackDiamondType, duration, now);
+        var target = FindBlackDiamondMembershipTitle(inventory, catalog, itemId);
         if (target is null) return (inventory with { AccountWallet = wallet }, false);
-        long start = Math.Max(nowSeconds, target.ExpireTime);
-        long expires = Math.Min(checked(start + duration), ItemExpiration.MaximumUnixTime);
-        var updated = target with { Core = target.Core with { ExpireTime = (int)expires } };
+        // 称号期限始终与本次累加后的契约56到期对齐，避免称号与账号黑钻各加各的造成漂移。
+        int expires = (int)Math.Min(wallet.ContractExpiry(CardMembership.BlackDiamondType), ItemExpiration.MaximumUnixTime);
+        var updated = target with { Core = target.Core with { ExpireTime = expires } };
         return (inventory with { Items = inventory.Items.Replace(target, updated), AccountWallet = wallet }, true);
+    }
+
+    // 网页/命令行充值黑钻已完成契约56叠加后调用：把现有系列称号到期对齐到契约56，没有期限称号且资源可用时补发一件2681079。
+    internal static InventoryPlan? PlanBlackDiamondTitleSync(Character character, ItemCatalog? itemCatalog, DateTimeOffset now)
+    {
+        var before = character.Inventory;
+        long expiry = before.AccountWallet.ContractExpiry(CardMembership.BlackDiamondType);
+        if (expiry <= now.ToUnixTimeSeconds()) return null;
+        int titleExpiry = (int)Math.Min(expiry, ItemExpiration.MaximumUnixTime);
+        var target = FindBlackDiamondMembershipTitle(before, itemCatalog, DefaultBlackDiamondTitleId);
+        if (target is not null)
+        {
+            if (target.ExpireTime == titleExpiry) return null;
+            var after = before with
+            {
+                Items = before.Items.Replace(target, target with { Core = target.Core with { ExpireTime = titleExpiry } })
+            };
+            after.Validate();
+            return new InventoryPlan(before, after, "black_diamond_title_sync");
+        }
+        if (itemCatalog is null || !itemCatalog.TryGet(DefaultBlackDiamondTitleId, out var template)) return null;
+        var core = InventoryRewardGrantService.Create(template, 1, now) with { ExpireTime = titleExpiry };
+        var instance = InventoryRewardGrantService.CreateItem(template, new(InventoryListType.Main, 0), core);
+        var grant = InventoryRewardGrantService.PlanPreMaterializedRewards(character, [instance], itemCatalog, now);
+        return new InventoryPlan(before, grant.After, "black_diamond_title_sync", overflowItems: grant.OverflowItems);
     }
 
     public InventoryResult Buy(Character character, CashShopPurchaseRequest request, out CashShopPurchaseReceipt? receipt,
