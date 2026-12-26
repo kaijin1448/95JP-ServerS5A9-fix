@@ -35,6 +35,7 @@ internal sealed class DungeonSettlementHandler(ServerLog log, DungeonCatalog dun
     // 每个成员仍由自己的连接在自己的发送队列里执行，避免跨账号持锁或抢占他人写帧。
     internal void PreparePartyContext(GameConnectionContext context)
     {
+        context.Session.BossRushTimeoutArrived = timeout => EnableBossRushTimeoutAsync(context, timeout);
         context.Session.PartyResultPreparing = async report =>
         {
             long epoch = context.Session.SelectionEpoch;
@@ -112,11 +113,40 @@ internal sealed class DungeonSettlementHandler(ServerLog log, DungeonCatalog dun
         return CommandResult.Handled;
     }
 
+    async Task EnableBossRushTimeoutAsync(GameConnectionContext context, BossRushTimeoutRun timeout)
+    {
+        var session = context.Session;
+        if (!session.CommandGate.Wait(0)) return;
+        try
+        {
+            if (!session.IsCurrentBossRushTimeout(timeout) || session.ExpireBossRushTimeout(timeout) is not { } receipt) return;
+            bool Guard() => session.IsCurrentBossRushTimeout(timeout) && session.CanPublishDungeonSettlement(receipt);
+            await context.Notify(NotiPacketType.ENABLE_CLEAR_DUNGEON, [], "formal_boss_rush_timeout", Guard);
+            if (!Guard()) return;
+            session.ConfirmFormalDungeonSettlementEnabled(receipt);
+            session.ConfirmBossRushTimeoutNotice(receipt);
+            log.Write("formal_boss_rush_timeout", new { Connection = context.Id, receipt.Snapshot.Identity,
+                timeout.Rush.Rank, timeout.Rush.Score, receipt.ClearTimeMilliseconds });
+        }
+        finally { session.CommandGate.Release(); }
+    }
+
     async Task<CommandResult> ResultAsync(GameConnectionContext context, Packet request)
     {
         if (!DungeonSettlementRequests.TryParsePlayResult(request.Body, out var parsed)) return CommandResult.Unhandled;
         var participant = parsed!.Participants.SingleOrDefault(member => member.ActorId == context.Session.Selected?.Id);
         if (participant is null) return CommandResult.Unhandled;
+        var timeout = parsed.Participants.Count == 1 ? context.Session.CompleteBossRushTimeoutForReport() : null;
+        if (timeout is { ZeroDeaths: true } zero)
+        {
+            if (!zero.ResultPublished)
+            {
+                await context.Notify(NotiPacketType.BOSS_RUSH_DUNGEON_RESULT, BossRushPackets.Result(zero.Rank, zero.Score),
+                    "formal_boss_rush_timeout_empty", () => context.Session.CanPublishDungeonSettlement(zero.Receipt));
+                context.Session.ConfirmBossRushTimeoutResult(zero.Receipt);
+            }
+            return CommandResult.Handled;
+        }
         if (context.Session.ClearedPreyTeamResultRun() is { } preyRun && partyDungeons is not null &&
             context.Session.PartyDungeon is { } preyInstance)
         {
@@ -180,6 +210,7 @@ internal sealed class DungeonSettlementHandler(ServerLog log, DungeonCatalog dun
         }
         var result = await CommitResultAsync(context, report);
         if (result is null) return CommandResult.Unhandled;
+        if (timeout is { ResultPublished: true } && result.Outcome == DungeonRunOutcome.Duplicate) return CommandResult.Handled;
         await PublishResultAsync(context, result);
         return CommandResult.Handled;
     }
@@ -190,6 +221,7 @@ internal sealed class DungeonSettlementHandler(ServerLog log, DungeonCatalog dun
         if (context.Strongway2019 is { } strongway) await strongway.BeforeSettlementAsync(context);
         // 活动查询不占用账号锁；同一份结算准备冻结资格与倍率。
         var goldCardEvent = events?.Read(Game.Events.ServerEventService.DoubleGoldCardId);
+        if (context.Session.CompleteBossRushTimeoutForReport() is { ZeroDeaths: true }) return null;
         var result = context.Session.SettleFormalDungeon(report.Actor, report.Rank, report.MaximumRank,
             report.Body, dungeons, rewards, growth, cards, rental?.LuckyStarStackLimit ?? 0, goldCardEvent, adventure,items,pieces,
             report.Members, goldLimits);
@@ -290,8 +322,9 @@ internal sealed class DungeonSettlementHandler(ServerLog log, DungeonCatalog dun
         else if (bossRush)
         {
             var rush = result.BossRushReward ?? throw new InvalidOperationException("BossRush 通关缺少已提交奖励");
-            await context.Notify(NotiPacketType.BOSS_RUSH_DUNGEON_RESULT, BossRushPackets.Result(rush.Rank, rush.Score,
-                rush.Item?.ItemId ?? 0, rush.Item?.Count ?? 0), "formal_boss_rush_result", Guard);
+            await context.Notify(NotiPacketType.BOSS_RUSH_DUNGEON_RESULT, BossRushPackets.Result(rush.Rank, rush.Score, rush.ResultLines()),
+                "formal_boss_rush_result", Guard);
+            context.Session.ConfirmBossRushTimeoutResult(receipt);
         }
         else if (!cosmo && !war)
         {
@@ -919,20 +952,69 @@ internal sealed class DungeonSettlementHandler(ServerLog log, DungeonCatalog dun
                         InventoryListType.Main, [new(InventoryListType.Main, 0)]), "formal_altar_retry_gold", RetryGuard);
                 await DungeonEnterCountProjection.RefreshAsync(context, dungeons, RetryGuard);
             }
+            else if (retry.Entry.IsTournament && retry.Monsters.Tournament is { } retryTournament)
+            {
+                // 比赛副本与首次入场一致：发 NOTI386 对阵 + 387 地图信息，不发普通 28/29。
+                await context.Notify(NotiPacketType.TOURNAMENT_INFO, DungeonPackets.TournamentInfo(retry.Entry, retryTournament),
+                    "formal_retry_tournament_info", RetryGuard);
+                await MonsterAiProjection.SendAsync(context, retry, "formal_retry_tournament_monster_ai", RetryGuard);
+                await context.Notify(NotiPacketType.TOURNAMENT_MAP_INFO, DungeonPackets.TournamentMapInfo(retry.Entry, retry.MapSeed),
+                    "formal_retry_tournament_map_info", RetryGuard);
+            }
             else
             {
                 if (retry.Practice is not null) await town.PracticeEntryAsync(context, retry, beforeInformation: true);
                 await context.Notify(NotiPacketType.DUNGEON_INFO, DungeonPackets.Information(retry.Entry, retry.Snapshot.BossPosition), "formal_retry_information", RetryGuard);
+                if (context.MonsterMockBattle is { } retryMockBattle) await retryMockBattle.BattleInfoAsync(retry, spawn: true);
                 if (OrdinaryLukeProgress.Applies(retry.Entry)) await OrdinaryLukeSequenceProjection.RefreshAsync(context, RetryGuard);
                 if (PreyNormalProgress.Applies(retry.Entry)) await PreyNormalSequenceProjection.RefreshAsync(context, RetryGuard);
                 if (AntonNormalProgress.Applies(retry.Entry)) await AntonNormalSequenceProjection.RefreshAsync(context, RetryGuard);
                 await MonsterAiProjection.SendAsync(context, retry, "formal_retry_monster_ai", RetryGuard);
                 await context.Notify(NotiPacketType.START_MAP, DungeonPackets.StartMap(retry.Entry, retry.Monsters, retry.MapSeed,
                     passiveItems: retry.PassiveItems), "formal_retry_start_map", RetryGuard);
+                // 灵魂之冢 F10 再次挑战：与首次入场（DungeonHandler formal_start_map 后）一致补发 1488 房间名单 + 1487 rank/score/remain，
+                // 否则客户端 BossRush 房间名单仍是上一局（Boss 房不刷新/个数沿用旧局）。
+                if (context.Session.FormalBossRushView() is { } retryRush)
+                {
+                    await context.Notify(NotiPacketType.BOSS_RUSH_DUNGEON_INFO, BossRushPackets.DungeonInfo(retryRush.Rooms),
+                        "formal_retry_boss_rush_info", RetryGuard);
+                    await context.Notify(NotiPacketType.BOSS_RUSH_DATA,
+                        BossRushPackets.Data(retryRush.Hud.Rank, retryRush.Hud.Score, retryRush.Hud.RemainMilliseconds),
+                        "formal_retry_boss_rush_data", RetryGuard);
+                }
                 // 普通限次图 F10 与首次 16 入场一样：扣票后发 14，扣次后发 550，并刷新每周面板 719。
                 // 祭坛分支已走 DungeonEnterCountProjection，不在这里重复。安图恩团本不进入本分支。
                 await PublishRetryEnterCountsAsync(context, retry.Entry.DungeonId, retry, RetryGuard);
             }
+            // 首次入场在 START_MAP 后补发的同批投影，F10 再次挑战也补发（此前缺这些导致新一局沿用旧状态/旧面板）。
+            if (DungeonPackets.HellPartyMonsterInfo(retry.Monsters) is { } retryHellInfo)
+                await context.Notify(NotiPacketType.HELL_PARTY_MONSTER_INFO, retryHellInfo, "formal_retry_hell_party_monster_info", RetryGuard);
+            if (retry.SpecialEntry is { Kind: DungeonSpecialEntryKind.Despair, Layer: >= 10 and <= 90 } retryDespair && retryDespair.Layer % 10 == 0)
+                await context.Notify(NotiPacketType.USER_APC_INFO_TOD, DungeonDespairPackets.LocalPlayerOpponent(retryDespair.Layer),
+                    "formal_retry_despair_local_opponent", RetryGuard);
+            if (!retry.FatigueEnergySlots.IsEmpty)
+                await context.Notify(NotiPacketType.UPDATE_ITEM_LIST, InventoryPackets.Delta(retry.Character.Inventory,
+                    InventoryListType.Main, [.. retry.FatigueEnergySlots]), "formal_retry_quick_slot_energy", RetryGuard);
+            var retryCurrencySlots = retry.EntryChangedCurrencies.Select(DfoServer.Game.Inventory.Services.ItemSlotBoundService.CurrencySlot).OfType<short>()
+                .Select(slot => new InventorySlot(InventoryListType.Main, slot)).ToArray();
+            if (retryCurrencySlots.Length != 0)
+                await context.Notify(NotiPacketType.UPDATE_ITEM_LIST, InventoryPackets.Delta(retry.Character.Inventory,
+                    InventoryListType.Main, retryCurrencySlots), "formal_retry_entry_currencies", RetryGuard);
+            if (retry.EntryChangedCurrencies.Any(kind => kind is >= DfoServer.Game.Currency.CurrencyKind.Cera and <= DfoServer.Game.Currency.CurrencyKind.HappyTokenCera))
+                await context.Notify(NotiPacketType.CERA, CurrencyPackets.Cera(retry.Character.Inventory.AccountWallet), "formal_retry_entry_cera", RetryGuard);
+            if (retry.Entry.IsRevisedBeast)
+                await RevisedBeastCountProjection.RefreshAsync(context, rooms, RetryGuard);
+            if (retry.Dazzlement is not null)
+                await DazzlementTowerProjection.BindingsAsync(context, RetryGuard, catalog: dungeons.DazzlementTower);
+            if (retry.Entry.Dimension is not null)
+                await DimensionEntranceProjection.RefreshAsync(context, RetryGuard, entranceOnly: false);
+            await BossSelectionBuffProjection.PostAsync(context, canSend: RetryGuard);
+            await HellLegendBuffProjection.PostAsync(context, canSend: RetryGuard);
+            await DungeonEpicBuffProjection.PostAsync(context, canSend: RetryGuard);
+            if (retry.Entry.DungeonId == 530)
+                await RiftDailyProjection.RefreshAsync(context, RetryGuard, force: true);
+            if (retry.BattlePassMissionClock is { } retryClock)
+                await BattlePassMissionProjection.RefreshAsync(context, retryClock.GetUtcNow());
             if (!retry.HellConsumedSlots.IsDefaultOrEmpty)
             {
                 await context.Notify(NotiPacketType.UPDATE_ITEM_LIST, InventoryPackets.Delta(retry.Character.Inventory,

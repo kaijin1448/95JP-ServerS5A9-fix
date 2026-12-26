@@ -849,10 +849,25 @@ internal sealed partial class SinglePlayerDungeonRun
     }
 
     // 在原实例owner内准备；调用方随后同事务保存事件身份与奖励，提交后才确认内存。
+    public DungeonRunResult CompleteBossRushTimeout(DungeonRunIdentity expected)
+    {
+        if (!entry.IsBossRush || !Matches(expected) || Phase != SinglePlayerDungeonPhase.Dungeon ||
+            ClearFact is not null || HasPendingDeath || HasPendingSettlement || committedSettlement is not null ||
+            committedAltarSettlement is not null || committedDespairClear is not null || !CanAdvance())
+            return Result(DungeonRunOutcome.Rejected);
+
+        Phase = SinglePlayerDungeonPhase.Settlement;
+        Advance();
+        // 到期不是击败终末领主，不能生成战令清图来源。
+        ClearFact = new(identity, entry.DungeonId, Array.AsReadOnly(deaths.Keys.ToArray())) { ClearMap = null };
+        return new(DungeonRunOutcome.Accepted, Snapshot, ClearFact);
+    }
+
     public DungeonDeathPreparation PrepareConfirmedDeath(ConfirmedDungeonMonsterDeath confirmed)
     {
         ArgumentNullException.ThrowIfNull(confirmed);
-        if (!ReferenceEquals(confirmed.Authority, authority) || pendingPassiveClear is not null)
+        if (!ReferenceEquals(confirmed.Authority, authority) || pendingPassiveClear is not null ||
+            (entry.IsBossRush && ClearFact is not null))
             return new(DungeonRunOutcome.Rejected);
         if (deaths.TryGetValue(confirmed.EventId, out ConfirmedDungeonMonsterDeath? old))
             return new(SameDeath(old, confirmed)

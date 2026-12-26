@@ -1350,6 +1350,19 @@ internal static class ServerRuntime
                             log.Write("strongway2019_maintenance_failed", new { Error = error.GetType().Name, error.Message });
                         }
                     }
+                    foreach (var actor in online.Snapshot())
+                    {
+                        if (actor.Phase is not (SessionPhase.Dungeon or SessionPhase.Settlement)) continue;
+                        try
+                        {
+                            if (online.Find(actor.Account) is { BossRushTimeoutArrived: { } notify } session &&
+                                session.CaptureBossRushTimeout() is { } timeout) await notify(timeout);
+                        }
+                        catch (Exception error) when (error is System.Data.Common.DbException or IOException or InvalidOperationException)
+                        {
+                            log.Write("boss_rush_timeout_failed", new { actor.CharacterId, Error = error.GetType().Name, error.Message });
+                        }
+                    }
                     var expired = await arena.MaintainMatchingAsync(time.GetUtcNow(), stop, (room, exception) =>
                         log.Write("pvp_maintenance_failed", new { Room = room, Error = exception.Message }));
                     if (expired.Length != 0) arena.Publish(expired);

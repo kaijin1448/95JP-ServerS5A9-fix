@@ -42,13 +42,24 @@ internal sealed class BattlePassBossRushReward
         !entry.IsClassExperience && !entry.IsQuestReplay && !entry.IsTrainingRoom && !entry.IsTournament &&
         entry.RaidEntry is null;
 
-    static bool HasReward(BossRushRunState rush, BossRushClearReward reward) =>
-        reward is { Rank: > 0, Score: > 0, Item: { Count: > 0 } item } &&
-        reward.Rank==rush.Rank && reward.Score==rush.Score && rush.Catalog.RankOf(reward.Score)==reward.Rank &&
-        rush.Catalog.RankRewards.Any(row=>row.Rank==reward.Rank && row.ItemId==item.ItemId && row.Count==item.Count && row.Weight==item.Weight) &&
-        reward.Delivery.Rewards is [{ RuleId: BossRushClearReward.Rule, ResourceSource: BossRushCatalog.ResourcePath, Item: { } core }] &&
-        core.ItemId==item.ItemId && core.Count==item.Count &&
-        (reward.Delivery.Inventory.Changed || !reward.Delivery.MailItems.IsEmpty);
+    static bool HasReward(BossRushRunState rush, BossRushClearReward reward)
+    {
+        if (reward is not { Rank: > 0, Score: > 0 } || reward.Awards.IsDefaultOrEmpty) return false;
+        if (reward.Rank != rush.Rank || reward.Score != rush.Score || rush.Catalog.RankOf(reward.Score) != reward.Rank) return false;
+        if (reward.Delivery.Rewards.Length != reward.Awards.Length) return false;
+        for (int index = 0; index < reward.Awards.Length; index++)
+        {
+            var award = reward.Awards[index];
+            if (award.Rank < 1 || award.Rank > reward.Rank || index > 0 && award.Rank <= reward.Awards[index - 1].Rank ||
+                award.Item.ItemId <= 0 || award.Item.Count <= 0) return false;
+            if (!rush.Catalog.RankRewards.Any(row => row.Rank == award.Rank && row.ItemId == award.Item.ItemId &&
+                row.Count == award.Item.Count && row.Weight == award.Item.Weight)) return false;
+            var row = reward.Delivery.Rewards[index];
+            if (row.RuleId != BossRushClearReward.Rule || row.ResourceSource != BossRushCatalog.ResourcePath ||
+                row.Item is not { } core || core.ItemId != award.Item.ItemId || core.Count != award.Item.Count) return false;
+        }
+        return reward.Delivery.Inventory.Changed || !reward.Delivery.MailItems.IsEmpty;
+    }
 
     public bool Matches(SinglePlayerDungeonRun run, PreparedDungeonSettlement prepared) =>
         ReferenceEquals(entry,run.Entry) && ReferenceEquals(clear,prepared.Fact) && ReferenceEquals(Reward,prepared.BossRush) &&

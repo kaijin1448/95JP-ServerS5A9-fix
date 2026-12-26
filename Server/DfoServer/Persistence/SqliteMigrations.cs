@@ -412,6 +412,7 @@ internal static class SqliteMigrations
         new(222, "预留：已下线功能", static (db, tx) => { }),
         new(223, "预留：已下线功能", static (db, tx) => { }),
         new(224, "账号角色共享宝珠收集箱", UpgradeAccountCollectBox),
+        new(225, "灵魂之冢角色每日段位奖励", CreateBossRushRewardTable),
     ];
 
     static void UpgradeFatigueBattery209(SqliteConnection db, SqliteTransaction tx)
@@ -2568,8 +2569,12 @@ internal static class SqliteMigrations
         query.CommandText = "SELECT count(*) FROM pragma_table_info('characters') WHERE name='weapon_skin_state'";
         return query.ExecuteScalar() is 0L;
     }
+    static void CreateBossRushRewardTable(SqliteConnection db, SqliteTransaction tx) =>
+        Execute(db, tx, BossRushRewardSchema.Definition.Replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS ", StringComparison.Ordinal));
+
     internal static void MarkCurrent(SqliteConnection db, SqliteTransaction tx)
     {
+        CreateBossRushRewardTable(db, tx);
         using var command = db.CreateCommand();
         command.Transaction = tx;
         command.CommandText = "INSERT INTO schema_metadata(key,value) VALUES('baseline_id',$baseline)";
@@ -2742,6 +2747,8 @@ internal static class SqliteMigrations
 
     internal static void ValidateSchema(SqliteConnection db, SqliteTransaction tx)
     {
+        if (!KnownTable(db, tx, "character_boss_rush_rank_rewards", BossRushRewardSchema.Definition))
+            throw new InvalidDataException("灵魂之冢每日段位奖励表结构不兼容");
         if (!KnownTable(db, tx, "auction_gold_deliveries", AuctionGoldSchema.Definition))
             throw new InvalidDataException("金币寄售本金托管结构不兼容");
         using (var query = db.CreateCommand())

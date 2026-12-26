@@ -26,12 +26,24 @@ internal static class BossRushTests
             "1488 每格 9B：怪物编号、灵魂类别、四字节状态，空格保留零记录");
         That(BossRushPackets.Result(0, 0).SequenceEqual(new byte[] { 1, 0, 0, 0, 0, 0, 0 }),
             "1489 无奖励时仍占首字节 1 和零条数");
-        byte[] rewarded = BossRushPackets.Result(4, 100, 10309093, 1);
-        That(rewarded.Length == 15 && rewarded[0] == 1 && rewarded[1] == 4 &&
-            BinaryPrimitives.ReadInt32LittleEndian(rewarded.AsSpan(2)) == 100 && rewarded[6] == 1 &&
-            BinaryPrimitives.ReadInt32LittleEndian(rewarded.AsSpan(7)) == 10309093 &&
-            BinaryPrimitives.ReadInt32LittleEndian(rewarded.AsSpan(11)) == 1,
-            "1489 段位物品为一条 itemId/qty");
+        byte[] rewarded = BossRushPackets.Result(4, 100,
+            [BossRushResultLine.Empty, BossRushResultLine.Empty, BossRushResultLine.Empty, new(10309093, 1)]);
+        That(rewarded.Length == 7 + 8 * 4 && rewarded[0] == 1 && rewarded[1] == 4 &&
+            BinaryPrimitives.ReadInt32LittleEndian(rewarded.AsSpan(2)) == 100 && rewarded[6] == 4 &&
+            BinaryPrimitives.ReadInt32LittleEndian(rewarded.AsSpan(7)) == -1 &&
+            BinaryPrimitives.ReadInt32LittleEndian(rewarded.AsSpan(11)) == 0 &&
+            BinaryPrimitives.ReadInt32LittleEndian(rewarded.AsSpan(7 + 8 * 3)) == 10309093 &&
+            BinaryPrimitives.ReadInt32LittleEndian(rewarded.AsSpan(11 + 8 * 3)) == 1,
+            "1489 按段位 1..4 顺序逐条携带奖励，槽 1..3 空行 -1 占位，S 奖励落在第 4 槽");
+        byte[] one = BossRushPackets.Result(1, 25, [new(10309100, 10)]);
+        That(one.Length == 15 && one[0] == 1 && one[1] == 1 && one[6] == 1 &&
+            BinaryPrimitives.ReadInt32LittleEndian(one.AsSpan(7)) == 10309100 &&
+            BinaryPrimitives.ReadInt32LittleEndian(one.AsSpan(11)) == 10,
+            "1489 单段位只有一条 itemId/qty");
+        Reject<ArgumentOutOfRangeException>(() => BossRushPackets.Result(4, 100, [new(0, 0)]), "1489 拒绝非法奖励行");
+        Reject<ArgumentOutOfRangeException>(() => BossRushPackets.Result(4, 100,
+            [BossRushResultLine.Empty, BossRushResultLine.Empty, BossRushResultLine.Empty,
+             BossRushResultLine.Empty, BossRushResultLine.Empty]), "1489 拒绝超过四个段位槽");
         That(DungeonSettlementRequestsParse(), "CMD 1527 只接受两个 i32");
         Console.WriteLine($"PASS {Count - checks} BossRush 1487/1488/1489 与 1527 线格式");
     }

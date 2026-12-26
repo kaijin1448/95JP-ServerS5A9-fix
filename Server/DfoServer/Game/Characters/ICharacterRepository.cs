@@ -188,6 +188,10 @@ internal interface ICharacterRepository
         throw new NotSupportedException("仓库不支持副本进入次数");
     int LoadAccountDungeonIncount(AccountOwners.Lease owner, int dungeon, int period) => throw new NotSupportedException("仓库不支持账号副本进入次数");
     int LoadAccountDungeonIncountExtra(AccountOwners.Lease owner, int dungeon, int period) => throw new NotSupportedException("仓库不支持账号追加次数");
+    bool HasBossRushRankReward(AccountOwners.Lease owner, ushort characterId, int day, byte rank) =>
+        throw new NotSupportedException("仓库不支持灵魂之冢段位奖励");
+    byte LoadBossRushClaimedRank(AccountOwners.Lease owner, ushort characterId, int day) =>
+        throw new NotSupportedException("仓库不支持灵魂之冢段位奖励");
     DungeonIncountUsage LoadClearRewardLimitUsage(AccountOwners.Lease owner, ushort characterId,
         DfoServer.GameWorld.Dungeons.ClearRewardDungeonLimit limit, DungeonIncountPeriod period, int? containerItemId = null) => default;
     DfoServer.Game.Dungeons.CrackDailyState LoadCrackDaily(DfoServer.Game.Accounts.AccountOwners.Lease owner, ushort characterId, int day);

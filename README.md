@@ -25,7 +25,7 @@
 
 ## 简介
 
-当前版本：**v1.0.2**（服务端程序集版本由 `Server/DfoServer/DfoServer.csproj` 的 `<Version>` 统一注入）。
+当前版本：**v1.0.3**（服务端程序集版本由 `Server/DfoServer/DfoServer.csproj` 的 `<Version>` 统一注入）。
 
 源码包含完整服务端、内置自测、PVF 解析库和架构检查工具。源码采用 **C# / .NET 10**，数据库使用 **SQLite**。
 

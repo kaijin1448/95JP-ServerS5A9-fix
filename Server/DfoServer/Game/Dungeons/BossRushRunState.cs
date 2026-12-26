@@ -6,7 +6,7 @@ namespace DfoServer.Game.Dungeons;
 internal readonly record struct BossRushHud(byte Rank, int Score, int RemainMilliseconds);
 internal readonly record struct BossRushRoomInfo(int MonsterId, byte SoulType);
 
-internal sealed class BossRushRunState(BossRushCatalog catalog, int timeoutMilliseconds)
+internal sealed class BossRushRunState(BossRushCatalog catalog, int timeoutMilliseconds, TimeProvider? clock = null)
 {
     readonly HashSet<int> scored = [];
     public BossRushCatalog Catalog { get; } = catalog;
@@ -25,7 +25,7 @@ internal sealed class BossRushRunState(BossRushCatalog catalog, int timeoutMilli
 
     public int RemainMilliseconds(long startedTimestamp)
     {
-        double elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(startedTimestamp).TotalMilliseconds;
+        double elapsed = (clock ?? TimeProvider.System).GetElapsedTime(startedTimestamp).TotalMilliseconds;
         if (elapsed <= 0) return TimeoutMilliseconds;
         return elapsed >= TimeoutMilliseconds ? 0 : TimeoutMilliseconds - (int)elapsed;
     }

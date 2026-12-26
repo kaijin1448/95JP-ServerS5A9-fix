@@ -103,7 +103,7 @@ internal sealed partial class GameSession
         Selected = commit.Character;
         dungeon.PendingTutorialClear = null;
         dungeon.TutorialClearTarget = targetKey;
-        dungeon.ClearTimeMilliseconds = checked((uint)System.Diagnostics.Stopwatch.GetElapsedTime(dungeon.StartedTimestamp).TotalMilliseconds);
+        dungeon.ClearTimeMilliseconds = checked((uint)(timeProvider ?? TimeProvider.System).GetElapsedTime(dungeon.StartedTimestamp).TotalMilliseconds);
         SetState(SessionPhase.Settlement);
         return FormalReceipt();
     });

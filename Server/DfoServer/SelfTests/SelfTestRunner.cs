@@ -13,6 +13,8 @@ internal static class SelfTestRunner
 {
     public static async Task RunCoreAsync(string? songPvfPath = null, bool loadSongPvf = true)
     {
+        DungeonSettlementTests.RunBossRushDailyLimitCore();
+        DungeonSettlementTests.RunBossRushTimeoutCore();
         CollectBoxAccountSharingTests.RunCore();
         await PreyGuideWaitingReturnTests.RunCoreAsync();
         Testing.RaidClearAnnouncementTests.RunCore();
@@ -766,6 +768,7 @@ internal static class SelfTestRunner
         MainlineQuestBatchTests.Run(pvf, itemResources);
         DungeonMapPoolTests.Run(pvf);
         BossRushTests.Run(pvf);
+        await DungeonSettlementTests.RunBossRushTimeoutResourcesAsync(pvf, towns, itemResources);
         await DungeonEntryProbeTests.RunAsync(towns, pvf, characters, itemResources);
         await DungeonRetiredEntryTests.RunAsync(towns, pvf, characters, itemResources);
         await DungeonSelectionReturnTests.RunAsync(towns, characters, itemResources);

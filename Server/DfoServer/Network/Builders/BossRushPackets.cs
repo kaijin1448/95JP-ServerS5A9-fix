@@ -41,17 +41,26 @@ internal static class BossRushPackets
         return body;
     }
 
-    public static byte[] Result(byte rank, int score, int itemId = 0, int count = 0)
+    // 1489 正文：u8 占位1 + u8 rank + i32 score + u8 条数 + 条数×(i32 itemId, i32 count)。
+    // 客户端结果页 4 个段位槽按 1..rank（C/B/A/S）位置读取，itemId=-1 为空槽占位。
+    public static byte[] Result(byte rank, int score, ImmutableArray<BossRushResultLine> rewards = default)
     {
-        bool rewarded = itemId > 0 && count > 0;
-        byte[] body = new byte[rewarded ? 15 : 7];
+        if (rank > 4) throw new ArgumentOutOfRangeException(nameof(rank));
+        int count = rewards.IsDefault ? 0 : rewards.Length;
+        if (count > 4) throw new ArgumentOutOfRangeException(nameof(rewards));
+        byte[] body = new byte[7 + 8 * count];
         body[0] = ResultPlaceholder;
         body[1] = rank;
         BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(2), score);
-        body[6] = rewarded ? (byte)1 : (byte)0;
-        if (!rewarded) return body;
-        BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(7), itemId);
-        BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(11), count);
+        body[6] = (byte)count;
+        for (int index = 0; index < count; index++)
+        {
+            var line = rewards[index];
+            if (line.IsEmpty ? line.Count != 0 : line.ItemId <= 0 || line.Count <= 0)
+                throw new ArgumentOutOfRangeException(nameof(rewards));
+            BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(7 + 8 * index), line.ItemId);
+            BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(11 + 8 * index), line.Count);
+        }
         return body;
     }
 }

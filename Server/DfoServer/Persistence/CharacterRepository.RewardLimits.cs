@@ -113,6 +113,12 @@ internal sealed partial class CharacterRepository
         int beastStages = ArchiveBeast(beastTables[0]);
         int beastTerminals = ArchiveBeast(beastTables[1]);
 
+        // 灵魂之冢段位奖励按业务日各领一次；当日行迁到账号归档日键退出当前周期，保留历史领取事实与回执。
+        int bossRushRows = ExecuteReward(db, tx,
+            "UPDATE character_boss_rush_rank_rewards SET day_key=$newDay WHERE account=$account AND day_key=$day",
+            ("$newDay", NextKey(db, tx, "character_boss_rush_rank_rewards", "day_key", owner.Account, beast.Day)),
+            ("$account", owner.Account), ("$day", beast.Day));
+
         // 四类团本只推进奖励轴；未领取及迟到阶段仍归原run世代，不改原JSON和周期。
         var raidAdvances = AdvanceRaidQuotaEpochs(db, tx, owner.Account, RaidQuotaAxis.Reward, FiendwarRewards.Cycle.Key(now));
         int raid = raidAdvances.Sum(row => row.ArchivedRuns);
@@ -121,7 +127,7 @@ internal sealed partial class CharacterRepository
             imperialDays, imperialRuns, imperialRewards, imperialChallenges, tagClearance, tagChallenge,
             griefAccount, griefCharacter, special, despair, raid, raidReceipts)
             { RaidEpochsAdvanced = raidAdvances.Length, ClearRewardRows = clearRewards,
-                RevisedBeastStageRows = beastStages, RevisedBeastTerminalRows = beastTerminals };
+                RevisedBeastStageRows = beastStages, RevisedBeastTerminalRows = beastTerminals, BossRushRankRows = bossRushRows };
     }
 
     static int NextKey(SqliteConnection db, SqliteTransaction tx, string table, string column, string account, int current)

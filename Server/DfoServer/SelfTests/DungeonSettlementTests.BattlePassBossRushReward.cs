@@ -26,7 +26,7 @@ internal static partial class DungeonSettlementTests
         That(rush.TryScore(100) && rush.TryScore(101) && rush.Rank>0,"原计分目录计算具名段位，不猜任务分数阈值");
         var core=new ItemCore(1001,ItemKind.Material,10);var inventory=role.Inventory;
         var granted=inventory with { Items=[new(0,new(InventoryListType.Main,9),core)] };
-        var reward=new BossRushClearReward(rush.Rank,rush.Score,new(1001,10000,10),
+        var reward=new BossRushClearReward(rush.Rank,rush.Score,[new BossRushRankAward(1,new(1001,10000,10))],
             new(new(inventory,granted,"boss_rush_reward"),[new(0,core,BossRushClearReward.Rule,BossRushCatalog.ResourcePath,at.ToUnixTimeSeconds())],[],0));
         That(BattlePassBossRushReward.Prepare(definition,run.Entry,new(run.Snapshot.Identity,337,[]),rush,reward,clock) is null,
             "计分有段位但无真正原终末清图不建领奖来源");
@@ -56,7 +56,10 @@ internal static partial class DungeonSettlementTests
             run.Entry with { RaidEntry=new RaidDungeonIdentity(Guid.NewGuid(),1,0) }})
             That(BattlePassBossRushReward.Prepare(definition,excluded,run.ClearFact!,rush,reward,clock) is null,
                 "原练习教程重放攻坚剧情及非灵魂之冢入口不建领奖来源");
-        foreach(var excluded in new[]{reward with { Rank=0,Item=null },reward with { Score=0 },reward with { Item=new(1002,10000,10) },
+        foreach(var excluded in new[]{reward with { Rank=0,Awards=[] },reward with { Score=0 },
+            reward with { Awards=[new BossRushRankAward(1,new(1002,10000,10))] },
+            reward with { Awards=[new BossRushRankAward(5,new(1001,10000,10))] },
+            reward with { Awards=[new BossRushRankAward(1,new(1001,10000,10)),new BossRushRankAward(1,new(1001,10000,10))] },
             reward with { Delivery=reward.Delivery with { Inventory=new(inventory,inventory,"no_reward"),MailItems=[] } }})
             That(BattlePassBossRushReward.Prepare(definition,run.Entry,run.ClearFact!,rush,excluded,clock) is null,
                 "无奖段位分数或非原专表物品及无实际交付计划不计");

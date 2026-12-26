@@ -214,7 +214,8 @@ internal sealed partial class GameSession
             if (griefItems is null || griefPieces is null) return new(DungeonRunOutcome.Rejected);
             bossRushReward = BossRushClearReward.Prepare(rush,
                 rushCharacter with { Inventory = creatureInventory?.After ?? rushCharacter.Inventory },griefItems,griefPieces,
-                capture.Dungeon.Draw,(timeProvider ?? TimeProvider.System).GetUtcNow());
+                capture.Dungeon.Draw,(timeProvider ?? TimeProvider.System).GetUtcNow(),
+                (day, rank) => repository.HasBossRushRankReward(owner, rushCharacter.Id, day, rank));
         }
         DungeonTournamentReward? tournament = null;
         if (!capture.Prepared && capture.ValidReport && capture.Character is not null &&
@@ -683,7 +684,9 @@ internal sealed partial class GameSession
     bool HasPendingFormalCard => formalDungeon?.Settlement?.Claim is not null || formalDungeon?.Settlement?.TournamentClaim is not null;
     static bool HasFinishedDungeon(FormalDungeon? dungeon) => dungeon is not null &&
         (dungeon.Settlement is { Committed: true } || dungeon.Run.HasCommittedAltarSettlement || dungeon.Run.HasCommittedDespairClear || (dungeon.Entry.IsPractice || dungeon.Entry.IsCosmo || dungeon.Entry.SuppressOrdinaryResultBoard) &&
-            dungeon.SettlementEnabled && dungeon.Run.ClearFact is not null && !dungeon.Run.HasPendingSettlement);
+            dungeon.SettlementEnabled && dungeon.Run.ClearFact is not null && !dungeon.Run.HasPendingSettlement ||
+            dungeon.Entry.IsBossRush && dungeon.Run.ClearFact is { ConfirmedDeathEvents.Count: 0 } &&
+            dungeon.Run.Phase == SinglePlayerDungeonPhase.Settlement && !dungeon.Run.HasPendingSettlement);
 
     internal bool CanUseSettlementNpcServices() => !HasPendingFormalCard && Phase == SessionPhase.Settlement && formalDungeon is { } dungeon &&
         (dungeon.Settlement is { Committed: true } || (dungeon.Entry.IsCosmo || dungeon.Entry.SuppressOrdinaryResultBoard || dungeon.Entry.ForcedCreateDelilah) &&

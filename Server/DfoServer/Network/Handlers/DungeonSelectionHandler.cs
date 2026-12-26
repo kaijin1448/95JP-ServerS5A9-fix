@@ -377,6 +377,12 @@ internal sealed class DungeonSelectionHandler(TownProjection projection, ServerL
             await RiftDailyProjection.RefreshParticularHellAsync(context, CanSend, onlyForSelection: true);
             await RiftDailyProjection.RefreshAsync(context, CanSend);
             await GriefTowerProjection.SelectionAsync(context,dungeons,legendTarget,"dungeon_select_notice",CanSend);
+            // 选图面板「可领取的奖励」由客户端拿 1487 rank 字段（写 +0x114）与 S/A/B/C=4/3/2/1 比较：rank>=段位 → 0/1。
+            // 通关 rank 会把 1..rank 全部领掉，所以「当日已领最高段位」就是完整的逐段位已领状态。
+            // 每次打开选图按当日账本投影，服务端接管显示（重登、超时结算后一致）。
+            await context.Notify(NotiPacketType.BOSS_RUSH_DATA,
+                BossRushPackets.Data(context.Session.BossRushClaimedRankToday(), 0, 0),
+                "boss_rush_claim_rank_sync", CanSend);
         }
         return CommandResult.Handled;
     }

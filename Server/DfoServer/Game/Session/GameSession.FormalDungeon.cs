@@ -62,7 +62,10 @@ internal sealed partial class GameSession
         public int ReviveCount { get; set; }
         public int ReviveCoinsSpent { get; set; }
         public Location? OrdinaryReturnPosition { get; init; }
-        public long StartedTimestamp { get; } = System.Diagnostics.Stopwatch.GetTimestamp();
+        public long StartedTimestamp { get; init; }
+        public bool BossRushTimeoutExpired { get; set; }
+        public bool BossRushTimeoutNoticePublished { get; set; }
+        public bool BossRushTimeoutResultPublished { get; set; }
         public long AltarStartedTimestamp { get; init; }
         public uint KillExperienceTotal { get; set; }
         public uint KillGrowthContractExperience { get; set; }
@@ -720,7 +723,7 @@ internal sealed partial class GameSession
         if (prepared is not null && entry.Maze.IsGriefTower)
             prepared = prepared with { Dungeon = prepared.Dungeon with { GriefItems = new(catalog.GriefTower), GriefAdmission = grief } };
         if (prepared is not null && entry.IsBossRush)
-            prepared = prepared with { Dungeon = prepared.Dungeon with { BossRush = new BossRushRunState(catalog.BossRush, entry.TimeoutMilliseconds) } };
+            prepared = prepared with { Dungeon = prepared.Dungeon with { BossRush = new BossRushRunState(catalog.BossRush, entry.TimeoutMilliseconds, timeProvider ?? TimeProvider.System) } };
         // 只有正式入场计入冒险团每周地下城信息：练习、训练、职业体验与比赛不消耗次数。
         WeeklyDungeonEntry? weekly = null;
         if (tagEntry is null && imperialEntry is null && war?.Charged != true && !entry.IsPractice && !entry.IsTutorial && !entry.IsClassExperience && !entry.IsTournament && !entry.IsTrainingRoom &&
@@ -869,6 +872,7 @@ internal sealed partial class GameSession
             var participantDungeon = new FormalDungeon(participant.Entry, source.Route, participant, participantAuthority, source.MapSeed,
                 participantGround, source.Pools, draw ?? RandomNumberGenerator.GetInt32, source.PrepareDrops, participantDropPlans)
                 { NextObjectKey = shared.Session.PreparedParty(shared).NextKey, QuestDrops = questDrops, RewardItems = items ?? SessionItems ?? source.RewardItems, OrdinaryReturnPosition = ordinaryReturn, EntryPieces = pieces,
+                    StartedTimestamp = (timeProvider ?? TimeProvider.System).GetTimestamp(),
                     HellRewardPlans = source.HellRewardPlans, CrackRewards = crackRewards ?? source.CrackRewards };
             return new(expected, epoch, participantDungeon, shared.Session.PreparedParty(shared).NextKey)
             { QuickSlotEnergySource = CaptureQuickSlotEnergy(expected, items) };
@@ -1098,6 +1102,7 @@ internal sealed partial class GameSession
         var dungeon = new FormalDungeon(run!.Entry, route, run, authority, mapSeed,
             ground, pools, draw ?? RandomNumberGenerator.GetInt32, prepareDrops, dropPlans.ToImmutable())
             { NextObjectKey = next, QuestDrops = questDrops, RewardItems = items ?? SessionItems, OrdinaryReturnPosition = ordinaryReturn, HellRewardPlans = hellRewardPlans.ToImmutable(),
+                StartedTimestamp = (timeProvider ?? TimeProvider.System).GetTimestamp(),
                 CrackRewards = crackRewards, AltarStartedTimestamp = (timeProvider ?? TimeProvider.System).GetTimestamp() };
         return new(expected,epoch,dungeon,next)
         { QuickSlotEnergySource = CaptureQuickSlotEnergy(expected, items) };
@@ -1694,7 +1699,7 @@ internal sealed partial class GameSession
             }
             SetState(dungeon.Run.Phase == SinglePlayerDungeonPhase.Settlement ? SessionPhase.Settlement : SessionPhase.Dungeon);
             if (death.ClearFact is not null)
-                dungeon.ClearTimeMilliseconds = checked((uint)System.Diagnostics.Stopwatch.GetElapsedTime(dungeon.StartedTimestamp).TotalMilliseconds);
+                dungeon.ClearTimeMilliseconds = checked((uint)(timeProvider ?? TimeProvider.System).GetElapsedTime(dungeon.StartedTimestamp).TotalMilliseconds);
             return AttachBossRushHud(new FormalDungeonDeathResult(DungeonRunOutcome.Accepted, FormalReceipt(), pending.Death.MonsterKey)
                 { ReportedTarget = target, ClearFact = death.ClearFact, CulledMonsterKeys = death.CulledMonsterKeys,
                     BossPositionUpdate = death.BossPositionUpdate }, dungeon, target);
@@ -1873,7 +1878,7 @@ internal sealed partial class GameSession
         if (pending.Monster.IsBoss)
             dungeon.KillBossExperience = checked(dungeon.KillBossExperience + reward.BaseAmount);
         if (committed.Death.ClearFact is not null)
-            dungeon.ClearTimeMilliseconds = checked((uint)System.Diagnostics.Stopwatch.GetElapsedTime(dungeon.StartedTimestamp).TotalMilliseconds);
+            dungeon.ClearTimeMilliseconds = checked((uint)(timeProvider ?? TimeProvider.System).GetElapsedTime(dungeon.StartedTimestamp).TotalMilliseconds);
         var floorDrops = loot?.Grounds ?? [];
         if (!directPickup.GroundKeys.IsEmpty)
         {
@@ -1912,7 +1917,7 @@ internal sealed partial class GameSession
         DungeonPlannedMonster? target)
     {
         if (result.Outcome != DungeonRunOutcome.Accepted || dungeon.BossRush is not { } rush || target is null ||
-            !rush.TryScore(target.MonsterId))
+            dungeon.Run.ClearFact is not null || !rush.TryScore(target.MonsterId))
             return result;
         return result with { BossRushHud = rush.Hud(dungeon.StartedTimestamp) };
     }

@@ -47,7 +47,7 @@ internal sealed partial class GameSession
         var given = policy.Delivery(character with { Inventory = title.Plan?.Inventory.After ?? character.Inventory }, reward, now);
         var inventory = new InventoryPlan(character.Inventory, given.After, "despair_clear_reward",
             overflowItems: (title.Plan?.Inventory.OverflowItems ?? []).AddRange(given.OverflowItems));
-        uint elapsed = checked((uint)System.Diagnostics.Stopwatch.GetElapsedTime(current.StartedTimestamp).TotalMilliseconds);
+        uint elapsed = checked((uint)(timeProvider ?? TimeProvider.System).GetElapsedTime(current.StartedTimestamp).TotalMilliseconds);
         return owner.Execute(() =>
         {
             if (!Ready || !ReferenceEquals(Selected, character) || !ReferenceEquals(formalDungeon, current) ||
