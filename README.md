@@ -10,7 +10,7 @@
 
 ## 仓库来源
 
-- 本仓库 **`kaijin1448/95JP-Store-v2`** 是个人维护的 95 联机修复分支，源码与文档源于 [skyhen/95JP-Store](https://github.com/skyhen/95JP-Store) 的源码基线继续修改；本仓库为重新发布的独立提交历史，与原仓库提交链不共用祖先。
+- 本仓库 **`kaijin1448/95JP-ServerS5A9-fix`** 是个人维护的 95 联机修复分支，源码与文档源于 [skyhen/95JP-Store](https://github.com/skyhen/95JP-Store) 的源码基线继续修改；本仓库为重新发布的独立提交历史，与原仓库提交链不共用祖先。
 - 服务端底板来自 **95JP 全体开发组** 的开源版本，参考底板开源仓库：[licocon/servers5a9](https://gitgud.io/licocon/servers5a9)。
 - 本仓库不代表 `skyhen/95JP-Store` 或 95JP 开发组官方；仅供自己人小范围研究和修复 95 联机使用。
 
@@ -35,11 +35,11 @@
 
 | 内容 | 地址 |
 | --- | --- |
-| 本仓库 | https://github.com/kaijin1448/95JP-Store-v2 |
+| 本仓库 | https://github.com/kaijin1448/95JP-ServerS5A9-fix |
 | 源码基线来源仓库 | https://github.com/skyhen/95JP-Store |
 | 原95上游开源仓库（底板来源） | https://gitgud.io/licocon/servers5a9 |
 | 客户端网盘 | https://pan.baidu.com/s/1H1E-3PzqUQT4nkEjDeIYMA?pwd=ng5n |
-| 修复配套资源（v1.0.1 PVF / 客户端修复文件） | https://github.com/kaijin1448/95JP-Store-v2/releases/tag/v1.0.1 |
+| 修复配套资源（v1.0.1 PVF / 客户端修复文件） | https://github.com/kaijin1448/95JP-ServerS5A9-fix/releases/tag/v1.0.1 |
 | 部署与客户端安装指南 | [AGENT.md](AGENT.md) |
 
 ## 快速开始

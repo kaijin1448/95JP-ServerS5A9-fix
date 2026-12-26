@@ -2,7 +2,7 @@
 
 本文件供 AI Agent 或新成员按顺序执行，用于在本机、局域网或 Linux 服务器部署 95 联机服务端、安装客户端并进入游戏。
 
-- 仓库：https://github.com/kaijin1448/95JP-Store-v2 （公开；源码基线源于 https://github.com/skyhen/95JP-Store）
+- 仓库：https://github.com/kaijin1448/95JP-ServerS5A9-fix （公开；源码基线源于 https://github.com/skyhen/95JP-Store）
 - 服务端：C# / .NET 10 / SQLite
 - 客户端资源：README 网盘 + 本仓库 Releases（v1.0.1 修复配套资源）
 - 参考：`README.md`、`CONTRIBUTING.md`、`docs/KNOWN_ISSUES.md`、`docs/VALIDATION.md`
@@ -21,8 +21,8 @@
 ## 1. 获取源码
 
 ```powershell
-git clone https://github.com/kaijin1448/95JP-Store-v2.git
-cd 95JP-Store-v2
+git clone https://github.com/kaijin1448/95JP-ServerS5A9-fix.git
+cd 95JP-ServerS5A9-fix
 ```
 
 本仓库为公开仓库；Linux 上用同样的 `git clone` 命令。
@@ -150,7 +150,7 @@ sudo chown -R s5a9:s5a9 /opt/s5a9
 公开/已授权访问时：
 
 ```bash
-sudo -u s5a9 git clone https://github.com/kaijin1448/95JP-Store-v2.git /opt/s5a9/app
+sudo -u s5a9 git clone https://github.com/kaijin1448/95JP-ServerS5A9-fix.git /opt/s5a9/app
 cd /opt/s5a9/app
 sudo -u s5a9 dotnet build ServerS5A9.slnx -c Release
 sudo -u s5a9 dotnet /opt/s5a9/app/Server/DfoServer/bin/Release/net10.0/DfoServer.dll --help
@@ -161,7 +161,7 @@ sudo -u s5a9 dotnet /opt/s5a9/app/Server/DfoServer/bin/Release/net10.0/DfoServer
 ```bash
 sudo -u s5a9 ssh-keygen -t ed25519 -C "s5a9-deploy" -N "" -f /opt/s5a9/.ssh/id_ed25519
 sudo cat /opt/s5a9/.ssh/id_ed25519.pub    # 把输出添加到 Deploy keys
-sudo -u s5a9 git clone git@github.com:kaijin1448/95JP-Store-v2.git /opt/s5a9/app
+sudo -u s5a9 git clone git@github.com:kaijin1448/95JP-ServerS5A9-fix.git /opt/s5a9/app
 ```
 
 ### 5.4 准备 PVF
