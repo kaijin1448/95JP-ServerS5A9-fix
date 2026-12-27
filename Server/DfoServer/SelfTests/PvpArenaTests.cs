@@ -96,13 +96,22 @@ internal static class PvpArenaTests
         var relay = Ready(PvpArenaMode.Relay, relayMembers, now);
         That(relay.IsActive(relayMembers[0].Membership) && !relay.IsActive(relayMembers[2].Membership),
             "擂台按冻结顺序派人，不按席位重排已选出场顺序");
+        That(relay.CanRequestFight(relayMembers[2].Membership) && relay.CanRequestFight(relayMembers[3].Membership) &&
+            !relay.CanRequestFight(relayMembers[0].Membership) && !relay.CanRequestFight(Guid.NewGuid()),
+            "只允许本局两队候场者请求出战，不能由上场者或局外成员代报");
+        That(!relay.ReportDeath(relay.Id, relayMembers[2].Membership, relayMembers[1].Membership) &&
+            !relay.ReportDeath(relay.Id, relayMembers[0].Membership, relayMembers[3].Membership),
+            "敌方候场者既不能报本人阵亡也不能记击杀");
         That(!relay.ReportDeath(relay.Id, relayMembers[0].Membership, relayMembers[2].Membership),
             "同队及候场角色不能作为击杀者");
         That(relay.ReportDeath(relay.Id, relayMembers[0].Membership, relayMembers[1].Membership) &&
             relay.Result is null && relay.IsActive(relayMembers[2].Membership), "擂台一人阵亡后交给同队下一人");
+        That(!relay.CanRequestFight(relayMembers[0].Membership) && !relay.CanRequestFight(relayMembers[2].Membership) &&
+            relay.CanRequestFight(relayMembers[3].Membership), "阵亡者与接替上场者都不再是候场者");
         That(relay.Depart(relay.Id, relayMembers[2].Membership) && relay.Result is { Forfeit: true } &&
             relay.Result.Standings.Count(row => row.Outcome == PvpArenaOutcome.Win) == 2,
             "最后参战者掉线按整队结果结束，保留弃权事实");
+        That(!relay.CanRequestFight(relayMembers[3].Membership), "已结算的对局不再接收候场请求");
         var timed = Ready(PvpArenaMode.Individual, relayMembers[..2], now);
         That(!timed.ResolveTimeout(timed.Id, Guid.NewGuid(), now.AddMinutes(2)) &&
             timed.ResolveTimeout(timed.Id, null, now.AddMinutes(2)) &&

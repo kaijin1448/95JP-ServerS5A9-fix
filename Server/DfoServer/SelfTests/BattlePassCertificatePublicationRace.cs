@@ -59,7 +59,7 @@ internal static class BattlePassCertificatePublicationRace
             var synthetic = CashShopCatalog.Parse($"""
                 [package]
                 105659 490705043 1 0 4900 0 0 0 0 0 0
-                105658 490705044 1 0 15600 0 0 0 0 0 0
+                105660 490705044 1 0 15600 0 0 0 0 0 0
                 [/package]
                 [buy only cera]
                 490705043
@@ -67,13 +67,13 @@ internal static class BattlePassCertificatePublicationRace
                 [/buy only cera]
                 """);
             var offer = BattlePassDeluxePurchase.Resolve(synthetic);
-            That(offer is { CommodityId: 105658, ItemId: 490705044, CeraPrice: 15600 } &&
+            That(offer is { CommodityId: 105660, ItemId: 490705044, CeraPrice: 15600 } &&
                 items.Items.Get(BattlePassDeluxePurchase.Item).IsPremiumService,
                 "豪华合成GREEN使用真实044模板和CashShopCatalog商品映射");
             var cash = new InventoryCashShopService(items.Items, synthetic, items.GoldLimits, items.EpicPieces, items.Cargo,
                 contracts: items.Contracts, avatars: items.AvatarPackages, clock: clock, deluxeOffer: offer);
             long beforeCera = CurrencyWallet.Get(session.Selected!.Inventory, CurrencyKind.Cera);
-            var result = session.BuyCashShop(new(0, [new(105658, 0)]), cash, null,
+            var result = session.BuyCashShop(new(0, [new(105660, 0)]), cash, null,
                 out var receipt, out _, out var certificate);
             var state = repository.ReadBattlePassMissions(owner, now)!;
             long afterCera = CurrencyWallet.Get(session.Selected!.Inventory, CurrencyKind.Cera);
@@ -84,7 +84,7 @@ internal static class BattlePassCertificatePublicationRace
                 session.Selected.Inventory.Items.All(row => row.Core.ItemId != BattlePassDeluxePurchase.Item),
                 "豪华合成GREEN经Session/Inventory/Repository同事务扣15600、升高级并达到40级阈值且不发044实物");
             string committedSnapshot = Snapshot(path);
-            var duplicate = session.BuyCashShop(new(0, [new(105658, 0)]), cash, null,
+            var duplicate = session.BuyCashShop(new(0, [new(105660, 0)]), cash, null,
                 out var duplicateReceipt, out _, out var duplicateCommit);
             That(!duplicate.Accepted && duplicateReceipt is null && duplicateCommit is null &&
                 Snapshot(path) == committedSnapshot && CurrencyWallet.Get(session.Selected!.Inventory, CurrencyKind.Cera) == afterCera,
@@ -118,7 +118,7 @@ internal static class BattlePassCertificatePublicationRace
                 Execute(upgradePath, $"UPDATE account_battle_pass_seasons SET total_experience={upgradeXp}");
                 var beforeUpgrade = upgradeRepository.ReadBattlePassMissions(upgradeOwner, now)!;
                 long ceraBeforeUpgrade = CurrencyWallet.Get(upgradeSession.Selected!.Inventory, CurrencyKind.Cera);
-                var deluxeUpgrade = upgradeSession.BuyCashShop(new(0, [new(105658, 0)]), cash, null,
+                var deluxeUpgrade = upgradeSession.BuyCashShop(new(0, [new(105660, 0)]), cash, null,
                     out var upgradeReceipt, out _, out var upgradeCommit);
                 var afterUpgrade = upgradeRepository.ReadBattlePassMissions(upgradeOwner, now)!;
                 long expectedUpgradeXp = Math.Max(checked(upgradeXp + 7800), threshold);
@@ -145,16 +145,16 @@ internal static class BattlePassCertificatePublicationRace
             var changedPriceSession = new GameSession(changedPriceRepository, resources.Towns, changedPriceOwner, timeProvider: clock);
             changedPriceSession.Select(0); changedPriceSession.MarkReady();
             _ = changedPriceRepository.ReadBattlePassMissions(changedPriceOwner, now);
-            var changedPriceShop = CashShopCatalog.Parse($"[package]\n105658 490705044 1 0 {changedPrice} 0 0 0 0 0 0\n[/package]\n[buy only cera]\n490705044\n[/buy only cera]");
+            var changedPriceShop = CashShopCatalog.Parse($"[package]\n105660 490705044 1 0 {changedPrice} 0 0 0 0 0 0\n[/package]\n[buy only cera]\n490705044\n[/buy only cera]");
             var changedPriceCash = new InventoryCashShopService(items.Items, changedPriceShop, items.GoldLimits, items.EpicPieces, items.Cargo,
                 contracts: items.Contracts, avatars: items.AvatarPackages, clock: clock, deluxeOffer: BattlePassDeluxePurchase.Resolve(changedPriceShop));
-            var changedPriceResult = changedPriceSession.BuyCashShop(new(0, [new(105658, 0)]), changedPriceCash, null,
+            var changedPriceResult = changedPriceSession.BuyCashShop(new(0, [new(105660, 0)]), changedPriceCash, null,
                 out var changedPriceReceipt, out _, out var changedPriceCommit);
             var changedPriceState = changedPriceRepository.ReadBattlePassMissions(changedPriceOwner, now)!;
             That(changedPriceResult.Accepted && changedPriceReceipt is not null && changedPriceCommit is not null &&
                 CurrencyWallet.Get(changedPriceSession.Selected!.Inventory, CurrencyKind.Cera) == 30000 - changedPrice &&
                 changedPriceState.Season.PassType == 1 && changedPriceState.Season.TotalExperience == Math.Max(8900, threshold) &&
-                Number(changedPricePath, "SELECT count(*) FROM account_battle_pass_deluxe_orders WHERE commodity_id=105658 AND item_id=490705044 AND cera=17800 AND before_total_experience=0 AND paid_total_experience=8900") == 1 &&
+                Number(changedPricePath, "SELECT count(*) FROM account_battle_pass_deluxe_orders WHERE commodity_id=105660 AND item_id=490705044 AND cera=17800 AND before_total_experience=0 AND paid_total_experience=8900") == 1 &&
                 Number(changedPricePath, "SELECT resulting_total_experience FROM account_battle_pass_deluxe_orders") == Math.Max(8900, threshold) &&
                 Number(changedPricePath, "SELECT count(*) FROM account_battle_pass_cera_orders WHERE cera=17800 AND eligible_cera=17800 AND experience=8900 AND percentage=50 AND before_remainder=0 AND resulting_remainder=0") == 1 &&
                 Number(changedPricePath, "SELECT total_cera FROM account_battle_pass_cera_consumption") == changedPrice &&
@@ -177,14 +177,14 @@ internal static class BattlePassCertificatePublicationRace
             bool failed = false;
             try
             {
-                try { _ = failureSession.BuyCashShop(new(0, [new(105658, 0)]), cash, null, out _, out _, out _); }
+                try { _ = failureSession.BuyCashShop(new(0, [new(105660, 0)]), cash, null, out _, out _, out _); }
                 catch (SqliteException) { failed = true; }
                 That(failed && Snapshot(failurePath) == failureBefore &&
                     CurrencyWallet.Get(failureSession.Selected!.Inventory, CurrencyKind.Cera) == failureCera,
                     "豪华订单晚插入失败回滚库存、钱包、消费经验、资格、经验及所有订单事实");
             }
             finally { Execute(failurePath, "DROP TRIGGER fail_deluxe_order"); }
-            var retried = failureSession.BuyCashShop(new(0, [new(105658, 0)]), cash, null, out _, out _, out var retriedCommit);
+            var retried = failureSession.BuyCashShop(new(0, [new(105660, 0)]), cash, null, out _, out _, out var retriedCommit);
             That(retried.Accepted && retriedCommit is not null &&
                 Number(failurePath, "SELECT count(*) FROM account_battle_pass_deluxe_orders") == 1,
                 "移除晚故障后原合法请求可成功一次");
@@ -201,7 +201,7 @@ internal static class BattlePassCertificatePublicationRace
             Execute(highPath, $"UPDATE account_battle_pass_seasons SET total_experience={highBefore} WHERE account='certificate-deluxe-high'");
             var highSession = new GameSession(highRepository, resources.Towns, highOwner, timeProvider: clock);
             highSession.Select(0); highSession.MarkReady();
-            var highPurchase = highSession.BuyCashShop(new(0, [new(105658, 0)]), cash, null, out _, out _, out var highCommit);
+            var highPurchase = highSession.BuyCashShop(new(0, [new(105660, 0)]), cash, null, out _, out _, out var highCommit);
             var highAfter = highRepository.ReadBattlePassMissions(highOwner, now)!;
             That(highPurchase.Accepted && highCommit is not null && highAfter.Season.PassType == 1 &&
                 highAfter.Season.TotalExperience >= highBefore && Number(highPath, "SELECT count(*) FROM account_battle_pass_certificate_orders") == 0,
@@ -246,14 +246,14 @@ internal static class BattlePassCertificatePublicationRace
         {
             const string season = "certificate-publication-race";
             var items = resources.ItemResources;
-            int commodity = deluxe ? 105658 : 105659;
+            int commodity = deluxe ? 105660 : 105659;
             int price = deluxe ? 15600 : 4900;
             int startingCera = deluxe ? 25000 : 10000;
             int paidBalance = startingCera - price;
             string orders = deluxe ? "account_battle_pass_deluxe_orders" : "account_battle_pass_certificate_orders";
             string kind = deluxe ? "deluxe" : "ordinary";
             // 合成商品只用于豪华发布交错测试；普通证继续使用真实目录。
-            var shop = deluxe ? CashShopCatalog.Parse("[package]\n105658 490705044 1 0 15600 0 0 0 0 0 0\n[/package]\n[buy only cera]\n490705044\n[/buy only cera]") : items.CashShop;
+            var shop = deluxe ? CashShopCatalog.Parse("[package]\n105660 490705044 1 0 15600 0 0 0 0 0 0\n[/package]\n[buy only cera]\n490705044\n[/buy only cera]") : items.CashShop;
             var product = shop.Product(commodity);
             That(product is { Count: 1, Section: "package" } && product.ItemId == (deluxe ? 490705044 : 490705043) &&
                 product.CeraPrice == price && shop.Mileage.CeraOnly.Contains(product.ItemId) && shop.Bonus(commodity).Count == 0,

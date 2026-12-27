@@ -10,6 +10,8 @@ namespace DfoServer.GameWorld.Items;
 internal sealed class EquipmentTransmissionCatalog
 {
     public const string ResourcePath = "etc/chn_equipmentupgradesystem.etc";
+    public const int TicketItemId = 10009992;
+    public const long GoldCost = 10_000_000;
     public FrozenSet<int> Targets { get; }
     public FrozenSet<int> DonorRarities { get; }
     public ImmutableArray<ItemMaterialCost> Materials { get; }
@@ -34,6 +36,8 @@ internal sealed class EquipmentTransmissionCatalog
             // 客户端00911DA0传入的两项选择均为0，只有条件0参与本请求的费用。
             if (condition == 0) materials.Add(new(itemId, count));
         }
+        if (materials.Count != 1 || materials[0] != new ItemMaterialCost(TicketItemId, 1))
+            throw new InvalidDataException("PVF装备传承必须只配置一张希望装备传承券");
         Materials = materials.ToImmutable();
     }
 

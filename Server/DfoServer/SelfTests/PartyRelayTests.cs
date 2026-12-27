@@ -4,6 +4,8 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using DfoServer.Game.Party;
+using DfoServer.Game.Pvp;
+using DfoServer.Network;
 using DfoServer.Infrastructure;
 using DfoServer.Network.Builders;
 using DfoServer.Network.Relay;
@@ -17,6 +19,7 @@ internal static class PartyRelayTests
     {
         int checks = Count;
         RunAddressAndPorts();
+        await RunArenaAsync();
         await RunForwardingAsync();
         await RunRemappedSourcePortsAsync();
         await RunStableBindingsAsync();
@@ -32,6 +35,56 @@ internal static class PartyRelayTests
         await RunMembershipChangeAsync();
         RunExhaustionLog();
         Console.WriteLine($"PASS {Count - checks} 组队UDP中转共用端口、同NAT稳定绑定、未学习优先、超时重绑与成员保留断言");
+    }
+
+    internal static byte[] CheckConnect(byte seat, ushort actor, byte mode)
+    {
+        byte[] wire = [2, 7, 0, 0, 0, 12, 0, seat, 0, 1, 0, 0, 0, 0, 0, 0,
+            mode, seat, (byte)actor, (byte)(actor >> 8), 0x55];
+        BinaryPrimitives.WriteUInt32LittleEndian(wire.AsSpan(12), GameFrame.Crc(wire.AsSpan(16)));
+        for (int i = 16; i < wire.Length; i++)
+        {
+            byte value = (byte)(wire[i] ^ 0x6E);
+            wire[i] = (byte)((value >> 3) | (value << 5));
+        }
+        return wire;
+    }
+
+    static async Task RunArenaAsync()
+    {
+        using var fixture = new RelayFixture();
+        using var a = Client();
+        using var b = Client();
+        var room = new PvpArenaRoom(7, 1, "test", PvpArenaMode.Individual, 0);
+        var member = room.Join("a", 513, 0)!;
+        room.Join("b", 514, 1);
+        That(room.Move(member.Token, 5, 0, false), "握手使用换席后的实际席号");
+        ushort party = fixture.Assign(PartyRelayGroup.Party(7), (513, LocalPort(a)), (514, LocalPort(b)));
+        ushort arena = EndpointOf(fixture.Service.RewriteArena(room, room.View(),
+            [Row(513, 1234), Row(514, 1234)], null)[0]).Port;
+        async Task Forward(ushort port, byte[] input, byte[] expected, string label)
+        {
+            a.SendTo(input, new IPEndPoint(IPAddress.Loopback, port));
+            var received = await ReceiveAsync(b, 1500);
+            That(received.Received && received.Data.SequenceEqual(expected), label);
+        }
+        var probe = CheckConnect(5, 513, 3);
+        Send(b, party, "learn");
+        await Forward(party, probe, probe, "同号普通队伍不适配");
+        // 同 NAT 且上报端口相同，较大 UID 先发；不能按最小 UID 把两端绑反。
+        b.SendTo(CheckConnect(1, 514, 3), new IPEndPoint(IPAddress.Loopback, arena));
+        await Forward(arena, probe, CheckConnect(5, 513, 0), "Arena 初查模式3转请求0并重算校验");
+        byte[] bad = probe.ToArray(); bad[12] ^= 1;
+        byte[] slot = probe.ToArray(); slot[7] = 4;
+        byte[] inner = CheckConnect(4, 513, 3); inner[7] = 5;
+        byte[] action = probe.ToArray(); action[10] = 5;
+        byte[] reliable = probe.ToArray(); reliable[0] = 1;
+        byte[] transport = probe.ToArray(); transport[9] = 2;
+        foreach (byte[] unchanged in new[] { bad, slot, inner, action, reliable, transport, CheckConnect(5, 514, 3), CheckConnect(4, 513, 3),
+            CheckConnect(5, 513, 0), CheckConnect(5, 513, 1), CheckConnect(5, 513, 2) })
+            await Forward(arena, unchanged, unchanged, "原有模式、错席、错UID及坏校验不改写");
+        room.Move(member.Token, 3, 0, false);
+        await Forward(arena, probe, probe, "换席后未更新的旧端点不可用于适配");
     }
 
     static void RunAddressAndPorts()

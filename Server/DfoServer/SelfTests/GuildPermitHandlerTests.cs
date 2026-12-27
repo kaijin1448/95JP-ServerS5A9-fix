@@ -140,19 +140,19 @@ internal static class GuildPermitHandlerTests
             // ② 失败码 3：角色不存在。
             creatorPeer.Clear();
             await Dispatch(creatorPeer, 0x02E5, Permit(2, "NoSuchRole"));
-            Only(creatorPeer, 1, 0x02E5, [0x00, 0x03, 0x00], "★ 目标不存在回失败码 3（「玩家不在线或者不存在。」）");
+            First(creatorPeer, 1, 0x02E5, [0x00, 0x03, 0x00], "★ 目标不存在回失败码 3（「玩家不在线或者不存在。」）");
             That(permits.Count == 0, "失败的邀请不留下申请");
 
             // ③ 失败码 5：目标与创建者同账号。
             creatorPeer.Clear();
             await Dispatch(creatorPeer, 0x02E5, Permit(2, "GuildSecond"));
-            Only(creatorPeer, 1, 0x02E5, [0x00, 0x05, 0x00], "★ 目标与创建者同账号回失败码 5");
+            First(creatorPeer, 1, 0x02E5, [0x00, 0x05, 0x00], "★ 目标与创建者同账号回失败码 5");
             That(permits.Count == 0, "同账号邀请不登记申请");
 
             // ④ 失败码 23：目标已在公会。
             creatorPeer.Clear();
             await Dispatch(creatorPeer, 0x02E5, Permit(2, "GuildOther"));
-            Only(creatorPeer, 1, 0x02E5, [0x00, 0x17, 0x00], "★ 目标已在公会回失败码 23（「无法加入该公会。」）");
+            First(creatorPeer, 1, 0x02E5, [0x00, 0x17, 0x00], "★ 目标已在公会回失败码 23（「无法加入该公会。」）");
 
             // ⑤ 顺序模式：角色存在但不在线**不再是失败** —— 回 01，申请留在登记表里等它入城时补投。
             creatorPeer.Clear();
@@ -282,13 +282,13 @@ internal static class GuildPermitHandlerTests
             // ⑪ 创建者已在公会后再次邀请：回 34（目标自己已在会时先回 23，因此这里换一个未入会的角色当目标）。
             creatorPeer.Clear();
             await Dispatch(creatorPeer, 0x02E5, Permit(2, "GuildOffline"));
-            Only(creatorPeer, 1, 0x02E5, [0x00, 0x22, 0x00], "★ 已在公会的角色不能再发起建会认证");
+            First(creatorPeer, 1, 0x02E5, [0x00, 0x22, 0x00], "★ 已在公会的角色不能再发起建会认证");
             That(permits.Count == 0, "失败的第二次邀请不留下申请");
 
             // ⑪-b 目标已在公会（⑩ 认可认证后入会的那个角色）：回 23，同样不登记申请。
             creatorPeer.Clear();
             await Dispatch(creatorPeer, 0x02E5, Permit(2, "GuildInvitee"));
-            Only(creatorPeer, 1, 0x02E5, [0x00, 0x17, 0x00], "★ 入会后的角色不能再被邀请（回 23「无法加入该公会。」）");
+            First(creatorPeer, 1, 0x02E5, [0x00, 0x17, 0x00], "★ 入会后的角色不能再被邀请（回 23「无法加入该公会。」）");
             That(permits.Count == 0, "目标已在公会时不登记申请");
 
             // ⑫ 顺序模式的离线建会：创建者发起邀请后**离线**，被邀请方之后才入城认可。
@@ -415,6 +415,12 @@ internal static class GuildPermitHandlerTests
 
     static void Only(Peer peer, byte kind, ushort opcode, byte[] body, string message) =>
         That(peer.Sent.Count == 1 && At(peer.Sent, 0, kind, opcode, body), message + "（实发 " + Describe(peer.Sent) + "）");
+
+    /// <summary>邀请被拒后服务端会补一条 NOTI502 说明真实原因，因此只断言首帧是业务应答、其余只允许 502。</summary>
+    static void First(Peer peer, byte kind, ushort opcode, byte[] body, string message) =>
+        That(peer.Sent.Count >= 1 && At(peer.Sent, 0, kind, opcode, body) &&
+             peer.Sent.Skip(1).All(frame => frame.Opcode == (ushort)NotiPacketType.SERVER_NOTICE_MESSAGE),
+             message + "（实发 " + Describe(peer.Sent) + "）");
 
     static string Describe(IReadOnlyList<Frame> sent) => sent.Count == 0 ? "无" : string.Join(", ",
         sent.Select(frame => $"({frame.Kind},{frame.Opcode:X4})[{Convert.ToHexString(frame.Body)}]"));

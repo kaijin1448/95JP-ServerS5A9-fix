@@ -5,11 +5,16 @@ namespace DfoServer.Network.Builders;
 
 internal static class PvpArenaPackets
 {
-    // 普通房间的1/2与领域枚举分开；其它模式须由各自已核实的流程接入。
+    // NOTI26 是房主席号。决斗场有八席，不能复用普通队伍的四席限制。
+    internal static byte[] Host(PvpArenaRoomView room) => room.Leader < 8 ? [room.Leader] :
+        throw new InvalidDataException("决斗房间缺少有效房主席");
+
+    // 线上的普通房间模式为 1/2/3，不直接写入从零开始的领域枚举。
     public static byte Mode(PvpArenaMode mode) => mode switch
     {
         PvpArenaMode.Individual => 1,
         PvpArenaMode.Team => 2,
+        PvpArenaMode.Relay => 3,
         _ => throw new InvalidDataException("该决斗模式尚无普通房间投影")
     };
     static byte Mode(PvpArenaRoomView room) => room.IsTotal ? (byte)8 : Mode(room.Mode);

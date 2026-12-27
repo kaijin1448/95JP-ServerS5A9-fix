@@ -3,6 +3,8 @@ using System.Buffers.Binary;
 using System.Net;
 using System.Net.Sockets;
 using DfoServer.Game.Party;
+using DfoServer.Game.Pvp;
+using DfoServer.Network.Parsers;
 using DfoServer.Infrastructure;
 
 namespace DfoServer.Network.Relay;
@@ -164,7 +166,24 @@ internal sealed class PartyRelayService : IDisposable
     // InnerAddress、Nat、Mtu保持客户端上报值。
     // 未启用、未绑定或没有可用服务器地址时返回原数组，不改变现有NOTI11填充。
     public PartyEndpointRow[] Rewrite(PartyRelayGroup group, PartyEndpointRow[] rows, IPAddress? connectionAddress)
+        => Rewrite(group, rows, connectionAddress, null, null);
+
+    internal PartyEndpointRow[] RewriteArena(PvpArenaRoom room, PvpArenaRoomView view, PartyEndpointRow[] rows,
+        IPAddress? connectionAddress) => room.Instance != view.Instance ? rows :
+        Rewrite(PartyRelayGroup.Arena(room.Id), rows, connectionAddress, room, view);
+
+    internal bool BindStreet(StreetAssaultRoute route, PartyEndpointRow[] rows, IPAddress? connectionAddress)
     {
+        if (rows.Length != 2 || rows[0].Actor != route.Match.A.Peer.Id || rows[1].Actor != route.Match.B.Peer.Id ||
+            rows.Any(row => row.Endpoint is not { Port: > 0 })) return false;
+        Rewrite(route.Group, rows, connectionAddress, null, null, route);
+        lock (gate) return groups.TryGetValue(route.Group, out var state) && ReferenceEquals(state.Street, route);
+    }
+
+    PartyEndpointRow[] Rewrite(PartyRelayGroup group, PartyEndpointRow[] rows, IPAddress? connectionAddress,
+        PvpArenaRoom? room, PvpArenaRoomView? view, StreetAssaultRoute? street = null)
+    {
+        if (group.Scope == PartyRelayScope.StreetAssault && street == null) return rows;
         if (rows.Length == 0 || Volatile.Read(ref disposed) != 0) return rows;
         // 只有Actor安装行而没有实际端点时不占端口，避免空队伍长期占用端口池。
         if (rows.All(row => row.Endpoint is null)) return rows;
@@ -173,18 +192,33 @@ internal sealed class PartyRelayService : IDisposable
         List<RelayAllocationEvent> allocations = [];
         lock (gate)
         {
+            if (street != null && (groups.ContainsKey(group) || rows.Any(row => !peers.ContainsKey(row.Actor)))) return rows;
             if (!groups.TryGetValue(group, out var state))
             {
                 state = new RelayGroupState(group);
                 groups.Add(group, state);
             }
-            if (EnsurePortLocked(state, serverAddress, allocations) is not { } port) return rows;
+            if (EnsurePortLocked(state, serverAddress, allocations) is not { } port)
+            {
+                if (state.Members.Count == 0) groups.Remove(group);
+                return rows;
+            }
+            state.Street = street;
             state.LastUsed = ++useSequence;
             for (int index = 0; index < rows.Length; index++)
             {
                 var row = rows[index];
                 if (row.Endpoint is not { } endpoint) continue;
-                EnsureMemberLocked(state, row.Actor, endpoint.Port);
+                var identity = view?.Members.FirstOrDefault(member => member.CharacterId == row.Actor);
+                if (room is not null && (identity is null || !room.OwnsSeat(identity.Token, row.Actor, identity.Seat))) continue;
+                var member = EnsureMemberLocked(state, row.Actor, endpoint.Port);
+                if (identity is not null && room is not null)
+                {
+                    if (member.RoomToken != identity.Token) member.Source = null;
+                    member.Room = room;
+                    member.RoomToken = identity.Token;
+                    member.Seat = identity.Seat;
+                }
                 // 端口在ushort范围内，由ServerOptions校验端口池上限。
                 rows[index] = row with
                 {
@@ -213,6 +247,11 @@ internal sealed class PartyRelayService : IDisposable
         lock (gate)
         {
             if (!groups.TryGetValue(group, out var state)) return;
+            if (state.Street != null && actors.Any(state.Members.ContainsKey))
+            {
+                ReleaseGroupLocked(state);
+                return;
+            }
             foreach (ushort actor in actors) state.Members.Remove(actor);
             if (state.Members.Count == 0) ReleaseGroupLocked(state);
         }
@@ -238,7 +277,7 @@ internal sealed class PartyRelayService : IDisposable
             foreach (var candidate in groups.Values)
             {
                 if (candidate.Port is not null) activeGroups++;
-                if (candidate.Port is null || ReferenceEquals(candidate, state)) continue;
+                if (candidate.Port is null || candidate.Street != null || ReferenceEquals(candidate, state)) continue;
                 if (victim is null || candidate.LastUsed < victim.LastUsed) victim = candidate;
             }
             if (victim?.Port is { } reclaimedPort)
@@ -326,7 +365,7 @@ internal sealed class PartyRelayService : IDisposable
         }
     }
 
-    void Handle(RelayPort port, IPEndPoint source, ReadOnlySpan<byte> payload)
+    void Handle(RelayPort port, IPEndPoint source, Span<byte> payload)
     {
         RelayGroupState state;
         RelayMember? sender;
@@ -355,7 +394,12 @@ internal sealed class PartyRelayService : IDisposable
                 return;
             }
             var incoming = new IPEndPoint(normalized, source.Port);
-            sender = ResolveSenderLocked(state, incoming, now, out outcome);
+            if (state.Street is { } street)
+            {
+                ForwardStreetLocked(state, street, incoming, payload, now);
+                return;
+            }
+            sender = ResolveSenderLocked(state, incoming, now, payload, out outcome);
             if (sender is null)
             {
                 state.Drops++;
@@ -370,6 +414,10 @@ internal sealed class PartyRelayService : IDisposable
             else
             {
                 sender.LastSeen = now;
+                // 本服只有共用端口：在锁内确认来源，一次适配后供所有定向发送共用。
+                if (state.Group.Scope == PartyRelayScope.Arena && sender.Room is { } room && room.Id == state.Group.Id &&
+                    room.OwnsSeat(sender.RoomToken, sender.Actor, sender.Seat))
+                    PvpPeerHandshake.Normalize(payload, sender.Seat, sender.Actor);
                 targets = [.. state.Members.Values
                     .Where(member => !ReferenceEquals(member, sender) && member.Source is not null)
                     .Select(member => member.Source!)
@@ -439,8 +487,35 @@ internal sealed class PartyRelayService : IDisposable
     // 2) 队内还有未学习成员时，陌生来源只分配给未学习者——先匹配上报PORT，再匹配自身TCP来源IP，
     //    最后取Actor最小者；只要存在未学习者，绝不改动任何已学习成员的映射；
     // 3) 全员已学习后才允许超时重绑，且必须恰好一人静默、旧来源确实无包、新端口未被队友占用。
+    // 街头不使用组队的未学习者兜底。首次绑定要求 TCP 来源和上报端口，NAT 改端口时另验初查身份。
+    void ForwardStreetLocked(RelayGroupState state, StreetAssaultRoute route, IPEndPoint source, Span<byte> body, long now)
+    {
+        if (body.Length < 8 || state.Members.Count != 2) { state.Drops++; return; }
+        byte slot = body[0] == 0 ? body[1] : body[7];
+        var (from, to) = slot == 0 ? (route.Match.A, route.Match.B) : (route.Match.B, route.Match.A);
+        var sender = state.Members[from.Peer.Id];
+        var target = state.Members[to.Peer.Id];
+        bool ambiguous = sender.ReportedPort == target.ReportedPort && Equals(sender.PeerAddress, target.PeerAddress);
+        if (!source.Address.Equals(sender.PeerAddress) || source.Equals(target.Source) ||
+            (sender.Source != null ? !source.Equals(sender.Source) :
+                (ambiguous || source.Port != sender.ReportedPort) && PvpPeerHandshake.InitialActor(body) != sender.Actor) ||
+            !route.Allows(state.Group, from.Peer, to.Peer, body))
+        {
+            state.Drops++;
+            return;
+        }
+        BindSource(sender, source, now);
+        if (target.Source == null) { state.NoPeer++; return; }
+        try
+        {
+            state.Port!.Socket.SendTo(body, SocketFlags.None, target.Source);
+            state.Forwarded++;
+        }
+        catch (Exception error) when (error is SocketException or ObjectDisposedException) { state.SendFailed++; }
+    }
+
     RelayMember? ResolveSenderLocked(RelayGroupState state, IPEndPoint source, long now,
-        out RelayBindOutcome outcome)
+        ReadOnlySpan<byte> payload, out RelayBindOutcome outcome)
     {
         outcome = default;
         foreach (var member in state.Members.Values)
@@ -462,9 +537,15 @@ internal sealed class PartyRelayService : IDisposable
             }
             // 保留同NAT的明确端口信号；端口均被改写或多人同报一端口时，先匹配自身TCP来源，
             // 再退化到未观测成员借用队友IP，不能让小Actor抢走已知属于队友的来源。
+            // 只在端口和 TCP 地址同等可信时用已核席的初查打破平局，不覆盖已学来源或放宽候选集。
+            ushort hint = 0;
+            if (state.Group.Scope == PartyRelayScope.Arena && candidates.Count > 1 && payload.Length == 21 &&
+                state.Members.TryGetValue(PvpPeerHandshake.InitialActor(payload), out var peer) &&
+                peer.Room is { } room && room.Id == state.Group.Id && room.OwnsSeat(peer.RoomToken, peer.Actor, payload[7]))
+                hint = peer.Actor;
             var matched = candidates.OrderByDescending(member => member.ReportedPort == source.Port)
                 .ThenByDescending(member => member.PeerAddress?.Equals(source.Address) == true)
-                .ThenBy(member => member.Actor).First();
+                .ThenBy(member => member.Actor == hint ? 0 : member.Actor).First();
             // 只剩一个未学习者时归属没有歧义；多人竞争时才标记为“分配给未学习者”。
             var kind = unlearned.Count == 1 ? RelayBindKind.Learned : RelayBindKind.AssignedUnlearned;
             BindSource(matched, source, now);
@@ -622,6 +703,7 @@ internal sealed class PartyRelayService : IDisposable
     sealed class RelayGroupState(PartyRelayGroup group)
     {
         public PartyRelayGroup Group { get; } = group;
+        public StreetAssaultRoute? Street { get; set; }
         public RelayPort? Port { get; set; }
         public Dictionary<ushort, RelayMember> Members { get; } = [];
         public long LastUsed { get; set; }
@@ -636,6 +718,9 @@ internal sealed class PartyRelayService : IDisposable
     sealed class RelayMember(ushort actor, IPAddress? peerAddress, ushort reportedPort, long lastSeen)
     {
         public ushort Actor { get; } = actor;
+        public PvpArenaRoom? Room { get; set; }
+        public Guid RoomToken { get; set; }
+        public byte Seat { get; set; }
         public IPAddress? PeerAddress { get; set; } = peerAddress;
         public ushort ReportedPort { get; set; } = reportedPort;
         public IPEndPoint? Source { get; set; }

@@ -2,6 +2,7 @@ using DfoServer.Game.Accounts;
 using DfoServer.Game.Guild;
 using DfoServer.Game.Session;
 using DfoServer.Infrastructure;
+using DfoServer.Network.Builders;
 using DfoServer.Network.Parsers;
 using DfoServer.Network.Projection;
 using DfoServer.Network.Protocol;
@@ -130,22 +131,26 @@ internal sealed class GuildHandler(GuildDirectory directory, GuildPermitRegistry
         var target = directory.FindPermitTarget(name);
         if (target is null)
         {
-            await Reject(context, CmdPacketType.REQUEST_GUILD_CREATE_PERMIT, PlayerMissing, "guild_permit_target_missing", creator.Id);
+            await Reject(context, CmdPacketType.REQUEST_GUILD_CREATE_PERMIT, PlayerMissing, "guild_permit_target_missing", creator.Id,
+                "找不到该角色，或该角色当前没有登录。");
             return CommandResult.Handled;
         }
         if (target.Account == context.Owner.Account)
         {
-            await Reject(context, CmdPacketType.REQUEST_GUILD_CREATE_PERMIT, SameAccount, "guild_permit_same_account", creator.Id);
+            await Reject(context, CmdPacketType.REQUEST_GUILD_CREATE_PERMIT, SameAccount, "guild_permit_same_account", creator.Id,
+                "该角色与创建者属于同一账号，请换一个角色。");
             return CommandResult.Handled;
         }
         if (target.InGuild)
         {
-            await Reject(context, CmdPacketType.REQUEST_GUILD_CREATE_PERMIT, AlreadyInGuild, "guild_permit_target_in_guild", creator.Id);
+            await Reject(context, CmdPacketType.REQUEST_GUILD_CREATE_PERMIT, AlreadyInGuild, "guild_permit_target_in_guild", creator.Id,
+                "该角色已经在公会中，无法作为创建成员。");
             return CommandResult.Handled;
         }
         if (directory.InGuild(creator.Id))
         {
-            await Reject(context, CmdPacketType.REQUEST_GUILD_CREATE_PERMIT, CreateFailed, "guild_permit_creator_in_guild", creator.Id);
+            await Reject(context, CmdPacketType.REQUEST_GUILD_CREATE_PERMIT, CreateFailed, "guild_permit_creator_in_guild", creator.Id,
+                "创建者已经在公会中，无法再创建公会。");
             return CommandResult.Handled;
         }
         // 公会名/地址/介绍来自创建窗口的前两次校验：客户端先查重名称、再校验介绍，然后才自动发 0x2E5。
@@ -343,9 +348,14 @@ internal sealed class GuildHandler(GuildDirectory directory, GuildPermitRegistry
             remember(creator.Id, text, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
     }
 
-    async Task Reject(GameConnectionContext context, CmdPacketType opcode, ushort code, string action, ushort initiator)
+    async Task Reject(GameConnectionContext context, CmdPacketType opcode, ushort code, string action, ushort initiator,
+        string? notice = null)
     {
         await context.Reply(opcode, Error(code), action);
+        // 客户端 0x2E5 的失败文案表只有 3/5/23 三条且都含糊（23 显示成「无法加入该公会」），
+        // 用 NOTI502 信息窗把真实原因单独告诉发起者。
+        if (notice is not null)
+            await context.NotifyNotice(ServerNoticeDisplay.Information, notice, action + "_notice", () => true);
         log.Write("guild_permit", new { Result = action, Initiator = initiator, Code = code });
     }
 

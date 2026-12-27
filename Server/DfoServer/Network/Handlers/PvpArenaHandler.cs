@@ -24,6 +24,9 @@ internal sealed class PvpArenaHandler(PvpArenaService arena, PvpTrainingHandler 
         commands.Register(CmdPacketType.SET_PVP_READY_STATE, ReadyAsync, nameof(PvpArenaHandler));
         commands.Register(CmdPacketType.SET_PVP_TEAM_MODE, ModeAsync, nameof(PvpArenaHandler));
         commands.Register(CmdPacketType.SET_PVP_MAP_INDEX, MapAsync, nameof(PvpArenaHandler));
+        commands.Register(CmdPacketType.PEER_CONNECT_RESULT, ObservePeerAsync, nameof(PvpArenaHandler));
+        commands.Register(CmdPacketType.PVP_HEART_BEAT, ObservePeerAsync, nameof(PvpArenaHandler));
+        commands.Register(CmdPacketType.PVP_REQUEST_FIGHT, RequestFightAsync, nameof(PvpArenaHandler));
         commands.Register(CmdPacketType.COMPLETE_LOAD_PVP, LoadedAsync, nameof(PvpArenaHandler));
         commands.Register(CmdPacketType.CONNECT_P2P_PVP, ConnectedAsync, nameof(PvpArenaHandler));
         commands.Register(CmdPacketType.DIE_PVP_CHARACTER, DeathAsync, nameof(PvpArenaHandler));
@@ -114,11 +117,35 @@ internal sealed class PvpArenaHandler(PvpArenaService arena, PvpTrainingHandler 
         PvpArenaNotice[] notices;
         if (request.State == 254 && request.Seat == own.Seat)
             notices = arena.Leave(context.Session);
+        else if (request.State is 254 or 255)
+            notices = arena.SetSeatClosed(context.Session, request.Seat, request.State == 254);
         else if (request.State <= 3)
             notices = arena.Move(context.Session, request.Seat, request.State == 2 ? (byte)1 : (byte)0, request.State == 3);
         else return Task.FromResult(CommandResult.Unhandled);
         arena.Publish(notices);
         log.Write("pvp_arena_seat", new { Connection = context.Id, Accepted = notices.Length != 0, request.Seat, request.State });
+        return Task.FromResult(CommandResult.Handled);
+    }
+
+    // 97/110 只记录当前连接的报告与存活时间；不解释未知正文，不替代 298/299。
+    Task<CommandResult> ObservePeerAsync(GameConnectionContext context, Packet packet)
+    {
+        if (context.Session.CurrentPvpArena is not { IsCurrent: true } member ||
+            member.Room.Member(member.Token) is not { } own) return Task.FromResult(CommandResult.Unhandled);
+        log.Write(packet.Opcode == (ushort)CmdPacketType.PEER_CONNECT_RESULT ? "peer_connect_result" : "pvp_heart_beat",
+            new { Connection = context.Id, Room = member.Room.Id, Match = member.Room.Match?.Id,
+                own.CharacterId, own.Seat, Bytes = packet.Body.Length });
+        return Task.FromResult(CommandResult.Handled);
+    }
+
+    Task<CommandResult> RequestFightAsync(GameConnectionContext context, Packet packet)
+    {
+        if (context.Session.CurrentPvpArena is not { IsCurrent: true } member ||
+            member.Room.Member(member.Token) is not { } own) return Task.FromResult(CommandResult.Unhandled);
+        var match = member.Room.Match;
+        // §5.4 只确认请求方向和候场资格，未给出 NOTI113/112 布局；不能回显正文或擅自换人。
+        log.Write("pvp_request_fight", new { Connection = context.Id, Room = member.Room.Id, Match = match?.Id,
+            own.CharacterId, own.Seat, Eligible = match?.CanRequestFight(member.Token) == true, Bytes = packet.Body.Length });
         return Task.FromResult(CommandResult.Handled);
     }
 
@@ -199,10 +226,16 @@ internal sealed class PvpArenaHandler(PvpArenaService arena, PvpTrainingHandler 
 
     Task<CommandResult> ModeAsync(GameConnectionContext context, Packet packet)
     {
-        byte value = PvpArenaRequests.Mode(packet.Body);
-        if (value is not (1 or 2)) return Task.FromResult(CommandResult.Unhandled);
+        PvpArenaMode? mode = PvpArenaRequests.Mode(packet.Body) switch
+        {
+            0 or 1 => PvpArenaMode.Individual,
+            2 => PvpArenaMode.Team,
+            3 => PvpArenaMode.Relay,
+            _ => null
+        };
+        if (mode is null) return Task.FromResult(CommandResult.Unhandled);
         if (context.Session.CurrentPvpArena is { } member)
-            arena.Publish(arena.Configure(context.Session, value == 1 ? PvpArenaMode.Individual : PvpArenaMode.Team, member.Room.Map));
+            arena.Publish(arena.Configure(context.Session, mode.Value, member.Room.Map));
         return Task.FromResult(CommandResult.Handled);
     }
 

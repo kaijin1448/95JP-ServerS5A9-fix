@@ -13,6 +13,11 @@ internal static class SelfTestRunner
 {
     public static async Task RunCoreAsync(string? songPvfPath = null, bool loadSongPvf = true)
     {
+        if (Environment.GetEnvironmentVariable("SHOP_105660_PVF") is { Length: > 0 } probePvf)
+        {
+            CashShopPackageProbeTests.Run(probePvf);
+            return;
+        }
         DungeonSettlementTests.RunBossRushDailyLimitCore();
         DungeonSettlementTests.RunBossRushTimeoutCore();
         CollectBoxAccountSharingTests.RunCore();
@@ -136,6 +141,7 @@ internal static class SelfTestRunner
         MarriageLifecycleTests.RunCore();
         MarriageDungeonTests.RunCore();
         MarriageDungeonDailySupplyTests.RunCore();
+        StreetAssaultTests.RunCore();
         PvpArenaTests.RunCore();
         PvpMissionTests.RunCore();
         PvpArenaCatalogTests.RunCore();

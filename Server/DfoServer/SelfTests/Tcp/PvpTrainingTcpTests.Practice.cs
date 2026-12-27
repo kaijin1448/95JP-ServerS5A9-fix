@@ -98,6 +98,7 @@ internal static partial class PvpTrainingTcpTests
                 before = f.Snapshot();
                 peer.Send(50, [3, 0, 0, 0, 0, 0]); peer.Expect(1, 50, [1]);
                 That(U16(peer.Expect(0, 2).Body, 121) == id, "自由练习频道房间先加载真实本人");
+                PvpArenaTcpTests.WaitingPlayer(peer, peer.Id);
                 var room = peer.Expect(0, 41).Body;
                 ushort roomId = U16(room, 2);
                 That(room[9] == 1 && U16(room, 11) == id, "自由练习频道可创建实际公共房间并占本人席位");

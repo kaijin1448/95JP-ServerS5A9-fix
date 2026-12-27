@@ -16,8 +16,10 @@ internal sealed class PlayerInteractionHandler(PartyService parties, OnlineSessi
     RaidHandler? raids = null, TownProjection? town = null, DfoServer.Game.Pvp.PvpArenaService? arena = null,
     TradeHandler? trade = null) : IGameCommandModule
 {
+    readonly StreetAssaultHandler street = new(online);
     public void Register(GameCommandRegistry commands)
     {
+        street.Register(commands);
         commands.Register(CmdPacketType.SET_UDP_IP_PORT, EndpointAsync, nameof(PlayerInteractionHandler));
         commands.Register(CmdPacketType.REMOTE_PEER_PACKET, DirectoryAsync, nameof(PlayerInteractionHandler), UserStateRequirement.WorldReady);
         commands.Register(CmdPacketType.REQUEST_PEER, RequestAsync, nameof(PlayerInteractionHandler), UserStateRequirement.WorldReady);
@@ -82,6 +84,7 @@ internal sealed class PlayerInteractionHandler(PartyService parties, OnlineSessi
     }
     async Task<CommandResult> RequestAsync(GameConnectionContext context, Packet request)
     {
+        if (StreetAssaultRequests.IsStreet(request.Body)) return await street.PeerAsync(context, request, false);
         if (trade is not null && await trade.TryInviteAsync(context, request)) return CommandResult.Handled;
         if (request.Body.Length >= 3 && request.Body[2] == 10 && raids is not null)
             return await raids.RequestPeerAsync(context, request);
@@ -112,6 +115,7 @@ internal sealed class PlayerInteractionHandler(PartyService parties, OnlineSessi
     }
     async Task<CommandResult> ResponseAsync(GameConnectionContext context, Packet request)
     {
+        if (StreetAssaultRequests.IsStreet(request.Body)) return await street.PeerAsync(context, request, true);
         if (trade is not null && await trade.TryRespondAsync(context, request)) return CommandResult.Handled;
         if (request.Body.Length >= 3 && request.Body[2] == 10 && raids is not null)
             return await raids.ResponsePeerAsync(context, request);

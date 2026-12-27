@@ -4,15 +4,17 @@ namespace DfoServer.Network.Relay;
 internal enum PartyRelayScope : byte
 {
     Party = 1,
-    Arena = 2
+    Arena = 2,
+    StreetAssault = 3
 }
 
-internal readonly record struct PartyRelayGroup(PartyRelayScope Scope, ushort Id)
+internal readonly record struct PartyRelayGroup(PartyRelayScope Scope, ushort Id, Guid Match = default)
 {
     public static PartyRelayGroup Party(ushort id) => new(PartyRelayScope.Party, id);
     public static PartyRelayGroup Arena(ushort id) => new(PartyRelayScope.Arena, id);
+    public static PartyRelayGroup StreetAssault(Guid match) => new(PartyRelayScope.StreetAssault, 0, match);
 
-    public override string ToString() => (Scope switch
+    public override string ToString() => Scope == PartyRelayScope.StreetAssault ? $"street:{Match:N}" : (Scope switch
     {
         PartyRelayScope.Party => "party",
         PartyRelayScope.Arena => "arena",

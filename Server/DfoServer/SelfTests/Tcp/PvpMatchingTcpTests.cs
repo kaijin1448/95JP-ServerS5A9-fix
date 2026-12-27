@@ -99,13 +99,7 @@ internal static class PvpMatchingTcpTests
         foreach (var peer in new[] { a, b })
         {
             peer.Expect(0, 506, [2]);
-            foreach (ushort id in new[] { a.Id, b.Id })
-            {
-                var player = peer.Expect(0, 2).Body;
-                That(player.Length > 36 && player[0] == 1 && U16(player, 22) == id,
-                    "双方570屏障之后才发送真实完整Player");
-            }
-            peer.Expect(0, 11, [0]);
+            PvpArenaTcpTests.StartAssembly(peer, a.Id, b.Id);
             peer.Expect(0, 44, [0, 0]); peer.Expect(0, 44, [1, 0]);
             var start = peer.Expect(0, 45).Body;
             That(start.Length == 2 && start[1] == 1 && start[0] is >= 1 and <= 5 &&

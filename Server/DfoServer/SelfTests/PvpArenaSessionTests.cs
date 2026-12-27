@@ -5,6 +5,14 @@ using DfoServer.Game.Pvp;
 using DfoServer.Game.Session;
 using DfoServer.GameWorld.Towns;
 using DfoServer.Persistence;
+using DfoServer.Network;
+using DfoServer.Network.Protocol;
+using DfoServer.Network.Handlers;
+using DfoServer.Network.Builders;
+using DfoServer.Network.Projection;
+using DfoServer.GameWorld.Characters;
+using DfoServer.Infrastructure;
+using System.Net;
 using static DfoServer.Testing.TestCheck;
 
 namespace DfoServer;
@@ -66,6 +74,11 @@ internal static class PvpArenaSessionTests
             That(parties.Leave(guest).Accepted, "退出队伍后恢复正式准入资格");
             var created = arena.Create(host, "", PvpArenaMode.Individual, 0, titlePreset: 4, password: "secret")!;
             var room = created.Member.Room;
+            await CheckAssemblyAsync(created.Initial!);
+            await CheckAssemblyAsync(created.Initial! with
+            {
+                Endpoints = [new(original.Id, new(1, 0x0100007F, 0x0100007F, 50001, 1400), 123, 100)]
+            });
             That(created.Member.IsCurrent && room.Commands.CurrentCount == 0 &&
                 host.GetState() == UserState.PvpRoom && ReferenceEquals(original, host.Selected),
                 "建房安装原会话成员并持新房间门禁，不改角色资产");
@@ -82,6 +95,13 @@ internal static class PvpArenaSessionTests
                     guest.CurrentPvpArena is null && guest.GetState() == UserState.PvpTown && room.Revision == priorRevision,
                     "缺密码或错密码不安装成员、不改变席位和房间版本");
                 joined = arena.Join(guest, room, false, password: "secret")!;
+                room.Commands.Release();
+                try
+                {
+                    await ProbeNativeAsync(root, created.Member, joined.Member);
+                    await ProbeCommandsAsync(root, arena, created.Member, joined.Member);
+                }
+                finally { await room.Commands.WaitAsync(); }
                 That(joined.View.Members.Length == 2 && joined.Notices is [{ Recipient: var recipient }] &&
                     ReferenceEquals(recipient, created.Member), "入房仅向原成员发布同一房间快照");
                 That(joined.Initial is { View.TitlePreset: 4 } && joined.Notices[0].Characters.Length == 1 &&
@@ -218,8 +238,11 @@ internal static class PvpArenaSessionTests
                 try
                 {
                     That(arena.Join(forfeiter, nextRoom, false) is not null, "弃权夹具加入独立下一房间");
+                    That(arena.Move(host, 6, 0, false).Length == 2, "房主移至普通队伍范围外的决斗席");
                     arena.SetReady(forfeiter, true);
-                    arena.Start(host, now);
+                    var starts = arena.Start(host, now);
+                    That(starts.Length == 2, "开战装配覆盖双方");
+                    foreach (var notice in starts) await CheckAssemblyAsync(notice);
                     var forfeitMatch = nextRoom.Match!;
                     foreach (var fighter in new[] { host, forfeiter })
                     {
@@ -276,5 +299,133 @@ internal static class PvpArenaSessionTests
         }
         finally { TestFiles.DeleteDirectory(root, true); }
         Console.WriteLine($"PASS {Count - before} 正式决斗会话、准入、精确离场与接管隔离断言");
+    }
+
+    static async Task ProbeCommandsAsync(string root, PvpArenaService arena, PvpArenaMembership host, PvpArenaMembership guest)
+    {
+        using var log = new ServerLog(root);
+        var registry = new GameCommandRegistry();
+        // 不加载 PVF；这些正式房间命令都不得访问训练资源。
+        var training = new PvpTrainingHandler(null!, null!, null!, log, null!, null!, null!, null!);
+        new PvpArenaHandler(arena, training, log, new CharacterStatComputer(new CharacterCatalog(new()))).Register(registry);
+        registry.Seal();
+        var room = host.Room;
+        var notices = new List<PvpArenaNotice>();
+        async Task<CommandResult> Send(PvpArenaMembership member, ushort opcode, params byte[] body)
+        {
+            notices.Clear();
+            var actor = member.Actor;
+            using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            await using var sender = new GameConnectionSender(actor.Owner, Stream.Null, stop, 0, (_, _, _, _, _) => { });
+            var context = new GameConnectionContext(new(1, IPAddress.Loopback, Stream.Null, stop), actor.Owner, actor.Session, sender);
+            return await registry.DispatchAsync(context, new(1, opcode, body));
+        }
+        host.Actor.Session.PvpArenaNoticeArrived = guest.Actor.Session.PvpArenaNoticeArrived = notices.Add;
+        try
+        {
+            long before = room.Revision;
+            await Send(guest, 52, 7, 254);
+            await Send(host, 52, 1, 254);
+            await Send(host, 52, 0, 255);
+            That(room.Revision == before && host.IsCurrent && guest.IsCurrent, "非房主、已占席和本人255不改变房间");
+            That(await Send(host, 52, 7, 254) == CommandResult.Handled && notices.Count == 2 &&
+                notices.All(n => n.Kind == PvpArenaNoticeKind.Seats && n.Characters.IsEmpty &&
+                    PvpArenaPackets.SeatList(n.View).AsSpan(32).SequenceEqual((byte[])[7, 254, 255, 255])),
+                "他席254由房主封席，双方收到43，不能把房主踢出房间");
+            await Send(guest, 52, 7, 255);
+            await Send(guest, 52, 7, 2);
+            That(room.View().ClosedSeats is [7] && room.Member(guest.Token)!.Seat == 1, "访客不能开席或移入封席");
+            await Send(host, 52, 7, 255);
+            That(notices.Count == 2 && notices.All(n => PvpArenaPackets.SeatList(n.View)[33] == 255), "房主255恢复空席");
+            await Send(guest, 54, 3);
+            That(room.Mode == PvpArenaMode.Individual && await Send(host, 54, 4) == CommandResult.Unhandled, "访客无模式权限，未知值不映射");
+            foreach (byte value in new byte[] { 3, 0, 2, 1 })
+            {
+                await Send(guest, 53, 1);
+                await Send(host, 54, value);
+                That(notices.Count == 2 && notices.All(n => n.Kind == PvpArenaNoticeKind.State &&
+                    n.View.Members.All(m => !m.Ready) && PvpArenaPackets.State(n.View)[6] == (value == 0 ? 1 : value)),
+                    $"CMD54 模式 {value} 广播规范值并清准备");
+            }
+            before = room.Revision;
+            That(await Send(host, 97) == CommandResult.Handled && await Send(guest, 110) == CommandResult.Handled &&
+                await Send(guest, 112) == CommandResult.Handled && room.Revision == before && room.Match is null && notices.Count == 0,
+                "97/110 不启动对局，非擂台112不改变席位或发伪通知");
+            log.Flush();
+            using var reader = new StreamReader(new FileStream(Path.Combine(root, "server.jsonl"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
+            string diagnostic = reader.ReadToEnd();
+            That(diagnostic.Contains("peer_connect_result") && diagnostic.Contains("pvp_heart_beat") &&
+                diagnostic.Contains("pvp_request_fight") && diagnostic.Contains("\"Eligible\":false"),
+                "连接报告、心跳、无资格请求分别记录，不能替代本局屏障");
+        }
+        finally { host.Actor.Session.PvpArenaNoticeArrived = guest.Actor.Session.PvpArenaNoticeArrived = null; }
+    }
+
+    static async Task CheckAssemblyAsync(PvpArenaNotice notice)
+    {
+        var actor = notice.Recipient.Actor;
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var packets = new List<(ushort Opcode, byte[] Body)>();
+        await using var sender = new GameConnectionSender(actor.Owner, Stream.Null, stop, 0,
+            (_, opcode, _, body, _) => packets.Add((opcode, body.ToArray())));
+        var context = new GameConnectionContext(new(1, IPAddress.Loopback, Stream.Null, stop), actor.Owner, actor.Session, sender);
+        byte job = actor.Character.Job;
+        var stats = new CharacterStatComputer(new CharacterCatalog(new()
+        {
+            [job] = new(job, new(1000, 500, 10, 10, 10, 10, 0, 0, 0, 0, 100, 1, 100, 1, 1, 1, 1, 1), [])
+        }));
+        PvpArenaProjection.Notice(context, notice, stats);
+        await sender.DrainAsync().WaitAsync(stop.Token);
+        bool start = notice.Kind == PvpArenaNoticeKind.Start;
+        ushort[] expected = start ? [2, 2, 2, 2, 11, 26, 44, 44, 45, 42] :
+            notice.Endpoints.IsEmpty ? [2, 2, 41] : [2, 2, 11, 26, 41];
+        That(packets.Select(packet => packet.Opcode).SequenceEqual(expected),
+            $"决斗{notice.Kind}装配次序，实际 {string.Join(',', packets.Select(packet => packet.Opcode))}");
+        var seats = notice.View.Members.OrderBy(member => member.Seat).ToArray();
+        for (int i = 0; i < seats.Length; i++)
+        {
+            var identity = packets[i].Body;
+            var player = packets[i + seats.Length].Body;
+            That(identity[0] == 0 && BitConverter.ToUInt16(identity, 121) == seats[i].CharacterId &&
+                player[0] == 1 && player.Length > 36 && BitConverter.ToUInt16(player, 22) == seats[i].CharacterId,
+                "按实际席位先发全员Actor，再发同序完整Player");
+        }
+        if (start) That(packets[4].Body is [0] && packets[5].Body is [6], "端点为空仍发布真实房主席6");
+        else if (!notice.Endpoints.IsEmpty)
+            That(packets[2].Body[0] == 1 && packets[3].Body is [0], "建房有端点时先发布本人端点和房主席再装席");
+    }
+
+    // 不依赖资源服或 FormalDungeon，使用已入房的两个真实会话和本地 Native 监听。
+    static async Task ProbeNativeAsync(string root, PvpArenaMembership host, PvpArenaMembership guest)
+    {
+        using var log = new ServerLog(root, null, false);
+        var online = new OnlineSessionDirectory();
+        var channel = new NativeChannel(new() { ListenAddress = "127.0.0.1", NativePort = 0 }, online, log);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await using var first = new GameConnectionSender(host.Actor.Owner, Stream.Null, stop, 0, (_, _, _, _, _) => { });
+        await using var second = new GameConnectionSender(guest.Actor.Owner, Stream.Null, stop, 0, (_, _, _, _, _) => { });
+        NativeChannel.Registration Register(int id, PvpArenaMembership member, GameConnectionSender sender)
+        {
+            online.Register(member.Actor.Owner, member.Actor.Session);
+            return channel.Register(new(new(id, IPAddress.Loopback, Stream.Null, stop), member.Actor.Owner, member.Actor.Session, sender));
+        }
+        async Task Serve(int id)
+        {
+            using var socket = await channel.Listener.AcceptTcpClientAsync(stop.Token);
+            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+            try { await channel.RunAsync(new(id, IPAddress.Loopback, socket.GetStream(), lifetime)); }
+            catch (EndOfStreamException) { }
+            catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        }
+        channel.Start();
+        try
+        {
+            using var a = Register(1, host, first);
+            using var b = Register(2, guest, second);
+            var serving = Task.WhenAll(Serve(3), Serve(4));
+            try { await Testing.PvpArenaTcpTests.ArenaNativeAsync(channel.Port, a.Token, b.Token, host.Actor.Character.Id, guest.Actor.Character.Id); }
+            finally { await stop.CancelAsync(); await serving; }
+        }
+        finally { channel.Stop(); }
     }
 }

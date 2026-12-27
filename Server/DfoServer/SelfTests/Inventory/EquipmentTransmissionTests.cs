@@ -29,19 +29,19 @@ internal static class EquipmentTransmissionTests
         That(EquipmentTransmissionPackets.Ack(InventoryResult.Reject(0xD6), 50, 100180613)
             .SequenceEqual(new byte[] { 0, 0xD6, 0 }), "失败沿用本版失败头，不伪造业务成功");
 
-        const string table = "[material item]\n0 300 400\n1 301 9\n2 302 8\n[/material item]\n" +
-            "[need item rarity]\n4 5\n[/need item rarity]\n[target item list]\n100\n[/target item list]";
+        const string table = "[material item]\n0 10009992 1\n1 301 9\n2 302 8\n[/material item]\n" +
+            "[need item rarity]\n4 5 6\n[/need item rarity]\n[target item list]\n100 209 211\n[/target item list]";
         var catalog = new EquipmentTransmissionCatalog(table);
-        That(catalog.Targets.SetEquals([100]) && catalog.DonorRarities.SetEquals([4, 5]) &&
-            catalog.Materials.SequenceEqual(new ItemMaterialCost[] { new(300, 400) }),
-            "传承独立解析白名单、材料稀有度和条件0费用，不收未选择的条件费用");
+        That(catalog.Targets.SetEquals([100, 209, 211]) && catalog.DonorRarities.SetEquals([4, 5, 6]) &&
+            catalog.Materials.SequenceEqual(new ItemMaterialCost[] { new(10009992, 1) }),
+            "传承独立解析白名单、4/5/6稀有度、一张传承券和固定金币费用");
         foreach (string invalid in new[]
         {
-            table.Replace("0 300 400", "0 300", StringComparison.Ordinal),
-            table.Replace("0 300 400", "3 300 400", StringComparison.Ordinal),
-            table.Replace("0 300 400", "0 300 -1", StringComparison.Ordinal),
+            table.Replace("0 10009992 1", "0 10009992", StringComparison.Ordinal),
+            table.Replace("0 10009992 1", "3 10009992 1", StringComparison.Ordinal),
+            table.Replace("0 10009992 1", "0 10009992 -1", StringComparison.Ordinal),
             table.Replace("4 5", "4 4", StringComparison.Ordinal),
-            table.Replace("\n100\n", "\n100 100\n", StringComparison.Ordinal),
+            table.Replace("\n100 209 211\n", "\n100 100\n", StringComparison.Ordinal),
             table.Replace("4 5", "4 invalid", StringComparison.Ordinal),
             table.Replace("[target item list]", "[unknown]", StringComparison.Ordinal),
             table + "[target item list] 101 [/target item list]"
@@ -51,10 +51,13 @@ internal static class EquipmentTransmissionTests
         var items = new ItemCatalog(null!, new Dictionary<int, string>(), new Dictionary<int, string>(), 0);
         var templates = new Dictionary<int, ItemTemplate>
         {
-            [100] = Template(100, 6), [200] = Template(200, 4) with { AttachType = "`[trade]` " }, [201] = Template(201, 5),
+            [100] = Template(100, 6, 95), [200] = Template(200, 4, 85) with { AttachType = "`[trade]` " }, [201] = Template(201, 5, 85),
             [202] = Template(202, 6), [203] = Template(203, 4) with { AttachType = "[sealing]" },
             [204] = Template(204, 4) with { EquipmentSlot = 15 },
-            [205] = Template(205, 4) with { AttachType = "`[sealing]` " }
+            [205] = Template(205, 4) with { AttachType = "`[sealing]` " },
+            [206] = Template(206, 4, 84), [207] = Template(207, 4, 96),
+            [209] = Template(209, 4, 90, 13), [210] = Template(210, 4, 90, 13),
+            [211] = Template(211, 4, 90, 24), [212] = Template(212, 4, 90, 24)
         };
         items.PrefillTemplates(templates);
         var clock = new TransmissionClock { Now = DateTimeOffset.FromUnixTimeSeconds(1000) };
@@ -73,20 +76,21 @@ internal static class EquipmentTransmissionTests
             EnchantCardId = 800, EnchantUpgrade = 2, EmblemSocketCount = 1, Emblem1 = 801,
             Extension114 = new(1, 999), ExpireTime = 1300, Rune = 2
         });
-        var material = new InventoryItem(3, Bag(121), new(300, ItemKind.Material, 450) { ExpireTime = 1100 });
+        var material = new InventoryItem(3, Bag(121), new(10009992, ItemKind.Material, 1) { ExpireTime = 1100 });
         var character = new Character(1, 0, "Transmission", 0, new(1, 0, 10, 10), null)
         {
-            Level = 95, Inventory = new([target, donor, material], 24, 1234567)
+            Level = 95, Inventory = new([target, donor, material], 24, 12345678)
         };
         var request = new EquipmentTransmissionRequest(50, 100, 12, 200);
         var result = service.Transmit(character, request);
         var expected = target.Core with
         {
-            EnchantCardId = 800, EnchantUpgrade = 2, EmblemSocketCount = 1, Emblem1 = 801, Emblem2 = 0, Rune = 0
+            Attr = 0xAB, AmplifyType = 1, AmplifyValue = 33, GenuineUpgrade = 5,
+            EnchantCardId = 800, EnchantUpgrade = 2, EmblemSocketCount = 1, Emblem1 = 801, Emblem2 = 0
         };
         That(result.Accepted && result.Plan!.After.Find(Bag(50)) == target with { Core = expected } &&
-            result.Plan.After.Find(Bag(12)) is null && result.Plan.After.Find(Bag(121))?.Core.Count == 50 &&
-            result.Plan.After.Gold == 1234567, "传承清除特效且不继承供体特效，覆盖附魔和徽章孔，保留目标其他核心及金币");
+            result.Plan.After.Find(Bag(12)) is null && result.Plan.After.Find(Bag(121)) is null &&
+            result.Plan.After.Gold == 2345678, "传承覆盖强化、增幅、锻造、附魔和徽章孔，保留目标符文及其他核心并扣金币");
         That(character.Inventory.Items.SequenceEqual([target, donor, material]), "规划不修改输入快照");
         That(result.Plan!.CharacterPrecondition!.Matches(character) &&
             !result.Plan.CharacterPrecondition.Matches(character with { Revision = character.Revision + 1 }),
@@ -108,9 +112,6 @@ internal static class EquipmentTransmissionTests
             donor with { Core = donor.Core with { EquipmentLockId = 1 } },
             donor with { Core = donor.Core with { IsRental = true } },
             donor with { Core = donor.Core with { ExpireTime = 1000 } },
-            donor with { Core = donor.Core with { EnchantCardId = 0, EmblemSocketCount = 0, Emblem1 = 0 } },
-            donor with { Core = donor.Core with { SealFlag = 1 } },
-            donor with { Core = donor.Core with { ItemId = 202 } },
             donor with { Core = donor.Core with { ItemId = 203 } },
             donor with { Core = donor.Core with { ItemId = 204 } },
             donor with { Core = donor.Core with { ItemId = 205 } }
@@ -118,11 +119,31 @@ internal static class EquipmentTransmissionTests
         {
             var changed = character with { Inventory = character.Inventory with { Items = [target, badDonor, material] } };
             That(!service.Transmit(changed, request with { DonorId = badDonor.Core.ItemId }).Accepted,
-                "无效UID、穿戴容器、锁、租赁、到期、空打造、封装来源、稀有度或部位拒绝且无计划");
+                "无效UID、穿戴容器、锁、租赁、到期、稀有度或部位拒绝且无计划");
+        }
+        var legacyBound = donor with { Core = donor.Core with { SealFlag = 1, Attr = 11 } };
+        That(service.Transmit(character with { Inventory = character.Inventory with { Items = [target, legacyBound, material] } },
+            request).Accepted, "不可交易模板的旧绑定标记且无再封装次数允许兼容");
+        var resealed = donor with { Core = donor.Core with { SealFlag = 1, Attr = 0x6B } };
+        That(!service.Transmit(character with { Inventory = character.Inventory with { Items = [target, resealed, material] } },
+            request).Accepted, "带有效再封装次数的封装供体拒绝传承");
+        foreach (var invalid in new[]
+        {
+            donor with { Core = donor.Core with { ItemId = 206 } },
+            donor with { Core = donor.Core with { ItemId = 207 } }
+        })
+            That(!service.Transmit(character with { Inventory = character.Inventory with { Items = [target, invalid, material] } },
+                request with { DonorId = invalid.Core.ItemId }).Accepted, "等级边界外或相差超过10级拒绝传承");
+        foreach ((int targetId, int donorId) in new[] { (209, 210), (211, 212) })
+        {
+            var blockedTarget = target with { Core = target.Core with { ItemId = targetId } };
+            var blockedDonor = donor with { Core = donor.Core with { ItemId = donorId } };
+            That(!service.Transmit(character with { Inventory = character.Inventory with { Items = [blockedTarget, blockedDonor, material] } },
+                new(50, targetId, 12, donorId)).Accepted, "称号和副武器部位拒绝传承");
         }
         foreach (var changed in new[]
         {
-            character with { Inventory = character.Inventory with { Items = [target, donor, material with { Core = material.Core with { Value = 399 } }] } },
+            character with { Inventory = character.Inventory with { Items = [target, donor, material with { Core = material.Core with { Value = 0 } }] } },
             character with { Inventory = character.Inventory with { Items = [target with { Core = target.Core with { EquipmentLockId = 1 } }, donor, material] } },
             character with { Inventory = result.Plan.After }
         })
@@ -131,11 +152,19 @@ internal static class EquipmentTransmissionTests
         var onlyEmblem = service.Transmit(character with { Inventory = character.Inventory with { Items = [target, noEnchant, material] } },
             request with { DonorId = 201 });
         That(onlyEmblem.Accepted && onlyEmblem.Plan!.After.Find(Bag(50))!.Core.EnchantCardId == 0,
-            "勇者材料可传承徽章，并清除接收装备旧附魔，不取两件较高值");
+            "勇者白板材料可成交并清除接收装备旧附魔，不取两件较高值");
         var noSockets = donor with { Core = donor.Core with { EmblemSocketCount = 0, Emblem1 = 0, Emblem2 = 0 } };
         var onlyEnchant = service.Transmit(character with { Inventory = character.Inventory with { Items = [target, noSockets, material] } }, request);
         That(onlyEnchant.Accepted && onlyEnchant.Plan!.After.Find(Bag(50))!.Core is { EmblemSocketCount: 0, Emblem1: 0, Emblem2: 0 },
             "仅附魔供体覆盖并清除目标旧徽章及孔信息");
+        var whiteboard = donor with { Core = donor.Core with { EnchantCardId = 0, EnchantUpgrade = 0,
+            EmblemSocketCount = 0, Emblem1 = 0, Emblem2 = 0, Attr = 0, AmplifyType = 0, AmplifyValue = 0, GenuineUpgrade = 0 } };
+        var whiteResult = service.Transmit(character with { Inventory = character.Inventory with { Items = [target, whiteboard, material] } }, request);
+        That(whiteResult.Accepted && whiteResult.Plan!.After.Gold == 2345678 &&
+            whiteResult.Plan.After.Find(Bag(50))!.Core is { Attr: 0xA0, AmplifyType: 0, AmplifyValue: 0, GenuineUpgrade: 0,
+                EnchantCardId: 0, EmblemSocketCount: 0 }, "双白板仍可成交并按0值覆盖打造、扣1000万金币");
+        That(!service.Transmit(character with { Inventory = character.Inventory with { Items = [target, donor, material], Gold = 9999999 } }, request).Accepted,
+            "金币不足1000万拒绝且不生成计划");
         var unchanged = target with
         {
             Core = expected with { ExpireTime = 1050 }
@@ -147,7 +176,7 @@ internal static class EquipmentTransmissionTests
     }
 
     static InventorySlot Bag(short slot) => new(InventoryListType.Main, slot);
-    static ItemTemplate Template(int id, int rarity) => new(id, ItemKind.Equipment, 16, 95, 40, 1, 0,
+    static ItemTemplate Template(int id, int rarity, byte level = 95, byte slot = 16) => new(id, ItemKind.Equipment, slot, level, 40, 1, 0,
         rarity, 3, "[trade]", ushort.MaxValue, 0, "fixture");
     sealed class TransmissionClock : TimeProvider
     {

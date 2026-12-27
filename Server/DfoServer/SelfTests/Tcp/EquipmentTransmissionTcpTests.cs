@@ -12,13 +12,13 @@ internal static class EquipmentTransmissionTcpTests
 {
     public static async Task RunAsync(ServerOptions source, string root, TcpTestResources resources)
     {
-        const int targetId = 100180613, donorId = 100180578, materialId = 10307438;
+        const int targetId = 100180613, donorId = 100180578, materialId = 10009992;
         var items = resources.ItemResources;
         That(items.EquipmentTransmissions.Targets.Contains(targetId) &&
-            !items.EquipmentTransmissions.Targets.Contains(donorId) &&
-            items.EquipmentTransmissions.DonorRarities.SetEquals([4, 5]) &&
-            items.EquipmentTransmissions.Materials.SequenceEqual(new DfoServer.GameWorld.Items.ItemMaterialCost[] { new(materialId, 400) }),
-            "真实传承表确认接收方向、供体稀有度与400黑暗之眼灵能碎片，无额外刻印金币费");
+            items.EquipmentTransmissions.Targets.Contains(donorId) &&
+            items.EquipmentTransmissions.DonorRarities.SetEquals([4, 5, 6]) &&
+            items.EquipmentTransmissions.Materials.SequenceEqual(new DfoServer.GameWorld.Items.ItemMaterialCost[] { new(materialId, 1) }),
+            "真实传承表确认双方接收清单、4/5/6稀有度、一张传承券和固定金币费");
         That(items.Items.Get(donorId).AttachType.Trim().Trim('`') == "[trade]" &&
             items.Items.Get(donorId).EquipmentSlot == items.Items.Get(targetId).EquipmentSlot,
             "现场供体模板不可交易且与接收装备同部位");
@@ -42,8 +42,8 @@ internal static class EquipmentTransmissionTcpTests
                 AcceptedStoryLevel = 1, DungeonState = CharacterDungeonState.NewOrdinary,
                 Inventory = new([
                     new(0, Bag(50), targetCore), new(0, Bag(12), donorCore),
-                    new(0, Bag(121), InventoryRewardGrantService.Create(items.Items.Get(materialId), 800))
-                ], 24, 1234567)
+                    new(0, Bag(121), InventoryRewardGrantService.Create(items.Items.Get(materialId), 1))
+                ], 24, 11234567)
             });
         byte[] request = Convert.FromHexString("00A5765000B81D430CF81A006F320085A2F8050C0062A2F805");
         string baseline = Snapshot();
@@ -74,7 +74,7 @@ internal static class EquipmentTransmissionTcpTests
             AssertCommitted(Reload(), targetUid);
             baseline = Snapshot();
             peer.Send(1688, request); peer.Expect(1, 1688, [0, 1, 0]); peer.Barrier();
-            That(Snapshot() == baseline, "重复旧请求不能再次消费400材料或覆盖其他实例");
+            That(Snapshot() == baseline, "重复旧请求不能再次消费传承券或覆盖其他实例");
         }
         using (var peer = Open(fixture))
         {
@@ -94,8 +94,8 @@ internal static class EquipmentTransmissionTcpTests
                 EmblemSocketCount = donorCore.EmblemSocketCount, Emblem1 = donorCore.Emblem1, Emblem2 = donorCore.Emblem2
             };
             That(target?.Uid == uid && target.Core == expected && value.Inventory.Find(Bag(12)) is null &&
-                value.Inventory.Find(Bag(121))?.Core.Count == 400 && value.Inventory.Gold == 1234567,
-                "提交、重连和新仓储读取均保留目标完整核心及UID，仅扣供体与规定材料");
+                value.Inventory.Find(Bag(121)) is null && value.Inventory.Gold == 1234567,
+                "提交、重连和新仓储读取均保留目标完整核心及UID，仅扣供体、传承券和1000万金币");
         }
         Character Reload()
         {

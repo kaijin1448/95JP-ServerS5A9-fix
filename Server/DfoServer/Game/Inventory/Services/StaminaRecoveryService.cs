@@ -12,6 +12,15 @@ internal sealed class StaminaRecoveryService(DevilContractCatalog catalog)
         inventory.AccountWallet.ContractExpiry(CardMembership.BlackDiamondType) > now.ToUnixTimeSeconds() ? (byte)100 :
             (byte)Math.Clamp(100 - ((Math.Max(0, inventory.StaminaUntil - now.ToUnixTimeSeconds()) + 59) / 60) * 9, 10, 100);
 
+    public static InventorySnapshot ApplyStreetAssaultDefeat(InventorySnapshot before, DateTimeOffset at)
+    {
+        long seconds = at.ToUnixTimeSeconds();
+        bool exempt = before.AccountWallet.ContractExpiry(CardMembership.BlackDiamondType) > seconds ||
+            ConsumableStatePolicy.RecoversStamina(before, at.ToUnixTimeMilliseconds());
+        long until = exempt ? 0 : Math.Max(before.StaminaUntil, seconds + 600);
+        return until == before.StaminaUntil ? before : before with { StaminaUntil = until };
+    }
+
     public static InventorySnapshot ApplyDungeonRetreat(Character character, DungeonEntryPlan entry,
         SinglePlayerDungeonPhase phase, DateTimeOffset now, bool premiumPcRoom = false)
     {

@@ -169,6 +169,10 @@ internal sealed class PvpArenaMatch
             !eliminated.Contains(row.Membership)).Membership == member;
     }
 
+    // 候场者仍在冻结名单中，但已阵亡、离场或正在出战的成员都不能请求出战。
+    internal bool CanRequestFight(Guid member) => Mode == PvpArenaMode.Relay && Phase == PvpArenaMatchPhase.Fighting &&
+        Contains(member) && !eliminated.Contains(member) && !IsActive(member);
+
     // P2P 的死亡报告只允许报告本人；击杀者还须是本局当前参战的敌方。
     public bool ReportDeath(Guid match, Guid victim, Guid? killer, DateTimeOffset? now = null)
     {

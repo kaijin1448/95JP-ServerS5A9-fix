@@ -21,6 +21,17 @@ internal sealed record PvpArenaRoomView(Guid Instance, ushort Id, ushort Channel
 internal sealed class PvpArenaRoom
 {
     readonly Dictionary<Guid, PvpArenaMember> members = [];
+    // UDP 接收和 Native 发送回调不能持房间门禁或并发读取 members。仅发布席位身份。
+    volatile PvpArenaMember?[] peerSeats = new PvpArenaMember?[8];
+    void PublishSeats()
+    {
+        var seats = new PvpArenaMember?[8];
+        foreach (var member in members.Values) seats[member.Seat] = member;
+        peerSeats = seats;
+    }
+
+    internal bool OwnsSeat(Guid token, ushort actor, byte seat) => seat < 8 &&
+        peerSeats[seat] is { } member && member.Token == token && member.CharacterId == actor;
     readonly HashSet<byte> closed = [];
     readonly HashSet<Guid> returned = [];
     ushort battleMap;
@@ -70,6 +81,7 @@ internal sealed class PvpArenaRoom
         var member = new PvpArenaMember(Guid.NewGuid(), account, character, (byte)seat, team, spectator, false)
             { Job = job, QuestBindings = questBindings.IsDefault ? [] : questBindings };
         members.Add(member.Token, member);
+        PublishSeats();
         if (Leader == Guid.Empty) Leader = member.Token;
         Revision++;
         return member;
@@ -81,6 +93,7 @@ internal sealed class PvpArenaRoom
             members.Values.Any(row => row.Token != token && row.Seat == seat)) return false;
         if (member.Seat == seat && member.Team == team && member.Spectator == spectator) return false;
         members[token] = member with { Seat = seat, Team = team, Spectator = spectator, Ready = false };
+        PublishSeats();
         Revision++;
         return true;
     }
@@ -142,6 +155,7 @@ internal sealed class PvpArenaRoom
     public PvpArenaMember? Leave(Guid token)
     {
         if (!members.Remove(token, out var departed)) return null;
+        PublishSeats();
         Match?.Depart(Match.Id, token);
         returned.Remove(token);
         CompleteResultReturn();

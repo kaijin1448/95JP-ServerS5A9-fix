@@ -1,12 +1,73 @@
 using DfoServer.Game.Dungeons;
+using DfoServer.Game.Pvp;
 using DfoServer.Game.Raids;
 using DfoServer.Network.Parsers;
 using DfoServer.Network.Projection;
+using DfoServer.Network.Relay;
 
 namespace DfoServer.Network.Protocol;
 
 internal sealed partial class NativeChannel
 {
+    async Task<bool> RelayArenaAsync(NativePacket packet, NativeLease source, PvpArenaMembership from, CancellationToken stop)
+    {
+        if (packet.Kind != 1 || !registrations.TryGetValue(packet.Route, out var entry) ||
+            ReferenceEquals(entry, source.Entry) || Volatile.Read(ref entry.Current) is not { } target ||
+            target.Context.Session.CurrentPvpArena is not { } to || !ReferenceEquals(from.Room, to.Room) ||
+            from.Token == to.Token) return false;
+        var room = from.Room;
+        var match = room.Match;
+        bool Current() => IsRegistered(source.Entry) && IsRegistered(entry) &&
+            ReferenceEquals(Volatile.Read(ref source.Entry.Current), source) && ReferenceEquals(Volatile.Read(ref entry.Current), target) &&
+            from.IsCurrent && to.IsCurrent && ReferenceEquals(room.Match, match) &&
+            match?.Phase is not (PvpArenaMatchPhase.Cancelled or PvpArenaMatchPhase.Finished);
+        if (!Current()) return false;
+        NativeGameplayRecord[] records;
+        try { records = NativeGameplayRecords.Read(packet.Body); }
+        catch (InvalidDataException) { return false; }
+        if (records.Length == 0) return false;
+
+        await room.Commands.WaitAsync(stop);
+        try
+        {
+            if (!Current() || room.Member(from.Token) is not { } sender || room.Member(to.Token) is not { } receiver ||
+                records.Any(row => row.SourceSlot != sender.Seat)) return false;
+            bool Participant(PvpArenaMember member) => match is null || match.Fighters.Any(fighter =>
+                fighter.Membership == member.Token && fighter.CharacterId == member.CharacterId && fighter.Seat == member.Seat);
+            if (!Participant(sender) || !Participant(receiver)) return false;
+            bool CanSend() => Current() && room.OwnsSeat(from.Token, from.Actor.Character.Id, sender.Seat) &&
+                room.OwnsSeat(to.Token, to.Actor.Character.Id, receiver.Seat);
+            if (!CanSend()) return false;
+            int offset = 0;
+            foreach (var record in records)
+            {
+                PvpPeerHandshake.Normalize(packet.Body.AsSpan(offset, record.Wire.Length), sender.Seat, sender.CharacterId);
+                offset += record.Wire.Length;
+            }
+            return target.Post(NativeFrame.Build(source.Entry.Token, entry.Token, packet.Body), CanSend);
+        }
+        finally { room.Commands.Release(); }
+    }
+
+    bool RelayStreet(NativePacket packet, NativeLease source, StreetLink from)
+    {
+        if (!registrations.TryGetValue(packet.Route, out var entry) || ReferenceEquals(entry, source.Entry) ||
+            Volatile.Read(ref entry.Current) is not { } target || target.Context.Session.CurrentStreet is not { } to)
+            return false;
+        bool Bound(NativeLease lease, StreetLink link)
+        {
+            var session = lease.Context.Session;
+            var peer = link.Member.Peer;
+            return IsRegistered(lease.Entry) && ReferenceEquals(Volatile.Read(ref lease.Entry.Current), lease) &&
+                ReferenceEquals(session.CurrentStreet, link) && session.CurrentPvpArena == null &&
+                lease.Entry.Token == link.Token && session.PeerAccount == link.Token && lease.Context.Id == peer.Connection &&
+                session.SelectionEpoch == peer.Epoch && session.Selected?.Id == peer.Id && link.Current();
+        }
+        bool CanSend() => Bound(source, from) && Bound(target, to);
+        if (!CanSend() || !StreetAssaultRoute.PrepareNative(packet, from, to)) return false;
+        return target.Post(NativeFrame.Build(source.Entry.Token, entry.Token, packet.Body), CanSend);
+    }
+
     // 城镇/普通队伍：客户端用原生连接互发「连接检查」小帧（body 21B、seq 每次 +3）。
     // 服务端必须按 route 转发给同队成员，否则双方停在「连接中」并最终报网络冲突。
     // 只转发该固定信封；业务记录必须走 RelayAsync 的解析、场景、槽位与队长校验。
@@ -22,11 +83,13 @@ internal sealed partial class NativeChannel
         if (!IsRegistered(source.Entry) || !IsRegistered(targetEntry)) return false;
         var origin = source.Context.Session;
         var destination = target.Context.Session;
+        if (origin.CurrentPvpArena is not null || destination.CurrentPvpArena is not null) return false;
+        if (origin.CurrentStreet != null || destination.CurrentStreet != null) return false;
         var mine = origin.CurrentParty?.Invoke();
         var theirs = destination.CurrentParty?.Invoke();
         if (mine is null || theirs is null || mine.Id != theirs.Id) return false;
         bool sent = target.Post(NativeFrame.Build(source.Entry.Token, targetEntry.Token, packet.Body),
-            () => IsRegistered(source.Entry) && IsRegistered(targetEntry));
+            () => IsRegistered(source.Entry) && IsRegistered(targetEntry) && origin.CurrentStreet == null && destination.CurrentStreet == null);
         log.Write("native_party_relay", new { From = source.Context.Id, To = target.Context.Id,
             Bytes = packet.Body.Length, Sent = sent });
         return sent;
@@ -42,6 +105,7 @@ internal sealed partial class NativeChannel
         if (records.Length == 0) return false;
         var origin = source.Context.Session;
         var destination = target.Context.Session;
+        if (origin.CurrentStreet != null || destination.CurrentStreet != null) return false;
         var initial = origin.CurrentFormalDungeonScene();
         var peerScene = destination.CurrentFormalDungeonScene();
         if (initial is null || peerScene is null || initial.Snapshot.Identity.InstanceId != peerScene.Snapshot.Identity.InstanceId ||
@@ -134,6 +198,7 @@ internal sealed partial class NativeChannel
         return published;
 
         bool Current() => IsRegistered(source.Entry) && IsRegistered(targetEntry) && ReferenceEquals(source.Entry.Current, source) &&
+            origin.CurrentStreet == null && destination.CurrentStreet == null &&
             ReferenceEquals(targetEntry.Current, target) && ReferenceEquals(origin.PartyDungeon, party) &&
             ReferenceEquals(destination.PartyDungeon, party);
     }

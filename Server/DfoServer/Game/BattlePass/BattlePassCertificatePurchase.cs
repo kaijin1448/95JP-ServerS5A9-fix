@@ -16,7 +16,7 @@ internal static class BattlePassCertificatePurchase
 
 internal static class BattlePassDeluxePurchase
 {
-    public const int Commodity = 105658, Item = 490705044, TargetLevel = 40;
+    public const int Commodity = 105660, Item = 490705044, TargetLevel = 40;
 
     public static CashShopProduct? Resolve(CashShopCatalog catalog) =>
         catalog.Product(Commodity) is { ItemId: Item, Count: 1, CeraPrice: > 0, Section: "package",

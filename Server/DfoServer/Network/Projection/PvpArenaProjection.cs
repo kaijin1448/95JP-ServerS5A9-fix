@@ -29,7 +29,7 @@ internal static class PvpArenaProjection
         {
             var rows = notice.Endpoints.ToArray();
             if (context.PartyRelay is { } relay && PartyRelayService.ShouldRelay(rows.Length))
-                rows = relay.Rewrite(PartyRelayGroup.Arena(notice.Recipient.Room.Id), rows, context.LocalAddress);
+                rows = relay.RewriteArena(notice.Recipient.Room, notice.View, rows, context.LocalAddress);
             return PartyPackets.Endpoints(rows);
         }
 
@@ -41,24 +41,31 @@ internal static class PvpArenaProjection
             TownProjection.QueuePvpReturn(context, notice.Departure.Member.Actor.Character, Current);
             return;
         }
-        // 只补新进入的角色，不能在换席和离房时重建已安装的角色引用。
-        if (notice.Kind is PvpArenaNoticeKind.Room or PvpArenaNoticeKind.Seats or PvpArenaNoticeKind.Matching)
+        void Actors()
         {
             foreach (var identity in characters)
                 Post(NotiPacketType.USERINFO, TownPackets.Actor(identity.SkillCharacter, identity.PvpGrade, identity.Channel,
                     adventureName: identity.AdventureName, premiumPcRoom: identity.PremiumPcRoom, returningAdventurerType: identity.ReturningAdventurerType, marriage: context.MarriageAppearance), "pvp_arena_actor");
-            if (notice.Kind == PvpArenaNoticeKind.Seats || notice.Kind == PvpArenaNoticeKind.Room &&
-                notice.View.Members.Length > 1)
-                foreach (var identity in characters)
-                    Post(NotiPacketType.USERINFO, TownPackets.Player(identity.SkillCharacter,
-                        (stats ?? throw new InvalidOperationException("决斗等待室缺少属性目录")).Compute(identity.SkillCharacter),
-                        identity.AdventureLevel, identity.Channel), "pvp_arena_waiting_player");
+        }
+        void Players(string action)
+        {
+            foreach (var identity in characters)
+                Post(NotiPacketType.USERINFO, TownPackets.Player(identity.SkillCharacter,
+                    (stats ?? throw new InvalidOperationException("正式决斗缺少属性目录")).Compute(identity.SkillCharacter),
+                    identity.AdventureLevel, identity.Channel), action);
+        }
+        // 等待室只安装本次通知携带的身份；单人建房也须在首次装席前完成 Player。
+        if (notice.Kind is PvpArenaNoticeKind.Room or PvpArenaNoticeKind.Seats)
+        {
+            Actors();
+            Players("pvp_arena_waiting_player");
         }
         switch (notice.Kind)
         {
             case PvpArenaNoticeKind.Matching:
                 if (notice.MatchingRatings.Count != notice.Characters.Length || notice.Characters.Length != 2)
                     throw new InvalidOperationException("普通匹配初始化缺少双方真实评分");
+                Actors();
                 Post(NotiPacketType.PVP_ROOM_INFO, PvpArenaPackets.Room(notice.View), "pvp_matching_room");
                 context.Sender.Post(1, (ushort)CmdPacketType.ENTER_PVP_ROOM, PvpArenaPackets.Entered(notice.View),
                     "pvp_matching_entered", Current);
@@ -79,11 +86,14 @@ internal static class PvpArenaProjection
                     Post(NotiPacketType.PVP_TOTAL_MATCH_CHARACTER_INFO, PvpTotalPackets.Actors(notice.TotalRosters,
                         (stats ?? throw new InvalidOperationException("总力缺少属性目录")).Compute), "pvp_total_actors");
                 }
-                else foreach (var identity in characters)
-                        Post(NotiPacketType.USERINFO, TownPackets.Player(identity.SkillCharacter,
-                            (stats ?? throw new InvalidOperationException("正式决斗缺少属性目录")).Compute(identity.SkillCharacter),
-                            identity.AdventureLevel, identity.Channel), "pvp_arena_player");
+                else
+                {
+                    Actors();
+                    Players("pvp_arena_player");
+                }
                 Post(NotiPacketType.USER_UDP_IP_PORT, Endpoints(), "pvp_arena_start_endpoints");
+                if (!notice.View.IsTotal)
+                    Post(NotiPacketType.UDP_HOST, PvpArenaPackets.Host(notice.View), "pvp_arena_start_host");
                 foreach (var member in notice.View.Members)
                     Post(NotiPacketType.PVP_READY_STATE, PvpArenaPackets.Ready(member.Seat, false), "pvp_arena_start_ready");
                 Post(NotiPacketType.START_PVP, PvpArenaPackets.Start(notice.View), "pvp_arena_start");
@@ -146,7 +156,7 @@ internal static class PvpArenaProjection
         {
             if (notice.Endpoints.IsEmpty || notice.View.Leader == byte.MaxValue) return;
             Post(NotiPacketType.USER_UDP_IP_PORT, Endpoints(), "pvp_arena_waiting_endpoints");
-            Post(NotiPacketType.UDP_HOST, PartyPackets.Host(notice.View.Leader), "pvp_arena_waiting_host");
+            Post(NotiPacketType.UDP_HOST, PvpArenaPackets.Host(notice.View), "pvp_arena_waiting_host");
         }
 
         // 41/43 可重建客户端的对端对象；重发端点，让新对象绑定当前房间的共用地址。

@@ -235,7 +235,7 @@ internal static partial class DatabaseSchemaTests
                       VALUES(1,'deluxe-preview',0,'DeluxePreview',7,38,1,450,234,0,123);
                     INSERT INTO account_battle_pass_seasons VALUES('deluxe-preview','deluxe-season',20000,1,2);
                     INSERT INTO account_battle_pass_deluxe_orders VALUES('deluxe-preview','deluxe-season',
-                      '44444444444444444444444444444444',105658,490705044,15600,1,0,2,0,7800,20000,'{}',1500);
+                      '44444444444444444444444444444444',105660,490705044,15600,1,0,2,0,7800,20000,'{}',1500);
                     INSERT INTO account_pcroom_timepoint_days VALUES('deluxe-preview',20261103,4000,1);
                     INSERT INTO account_pcroom_timepoint_segments VALUES('deluxe-preview','33333333333333333333333333333333',20261103,4000);
                     INSERT INTO account_pcroom_timepoint_claims VALUES('deluxe-preview',0,20261103,0,1,731,3037,2,1500);
@@ -350,7 +350,7 @@ internal static partial class DatabaseSchemaTests
                 Execute(db, """
                     INSERT INTO account_battle_pass_seasons VALUES('deluxe-preview','deluxe-season',20000,1,2);
                     INSERT INTO account_battle_pass_deluxe_orders VALUES('deluxe-preview','deluxe-season',
-                      '44444444444444444444444444444444',105658,490705044,15600,1,0,2,0,7800,20000,'{}',1500);
+                      '44444444444444444444444444444444',105660,490705044,15600,1,0,2,0,7800,20000,'{}',1500);
                     DROP TABLE account_pcroom_timepoint_claims;
                     DROP TABLE account_pcroom_timepoint_segments;
                     PRAGMA user_version=191;
@@ -396,7 +396,7 @@ internal static partial class DatabaseSchemaTests
                 Execute(db, """
                     INSERT INTO account_battle_pass_seasons VALUES('deluxe-schema','deluxe-season',20000,1,2);
                     INSERT INTO account_battle_pass_deluxe_orders VALUES('deluxe-schema','deluxe-season',
-                      '44444444444444444444444444444444',105658,490705044,15600,1,0,2,0,7800,20000,'{}',1500);
+                      '44444444444444444444444444444444',105660,490705044,15600,1,0,2,0,7800,20000,'{}',1500);
                     """);
                 if (shape == "missing") Execute(db, "DROP TABLE account_battle_pass_deluxe_orders");
                 if (shape == "unknown") Execute(db, "ALTER TABLE account_battle_pass_deluxe_orders ADD COLUMN unexpected TEXT");
@@ -456,7 +456,7 @@ internal static partial class DatabaseSchemaTests
                 {
                     Execute(db, """
                         INSERT INTO account_battle_pass_deluxe_orders VALUES('deluxe-merge','deluxe-season',
-                          '44444444444444444444444444444444',105658,490705044,15600,1,0,2,0,7800,20000,'{}',1500);
+                          '44444444444444444444444444444444',105660,490705044,15600,1,0,2,0,7800,20000,'{}',1500);
                         INSERT INTO guild_request_claims VALUES(
                           'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',1,'deluxe-merge',1);
                         """);
@@ -498,7 +498,7 @@ internal static partial class DatabaseSchemaTests
                     RemoveEmptyAuctionGoldFixtureSchema(db);
                     Execute(db, """
                         INSERT INTO account_battle_pass_deluxe_orders VALUES('deluxe-merge','deluxe-season',
-                          '44444444444444444444444444444444',105658,490705044,15600,1,0,2,0,7800,20000,'{}',1500);
+                          '44444444444444444444444444444444',105660,490705044,15600,1,0,2,0,7800,20000,'{}',1500);
                         DROP TABLE account_endless_adventure_days;
                         DROP TABLE account_daily_attendance_days;
                         DROP TABLE account_daily_attendance_claims;

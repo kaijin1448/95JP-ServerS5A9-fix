@@ -96,13 +96,13 @@ internal sealed partial class NativeChannel(ServerOptions options, OnlineSession
             if (packet.Association != lease.Entry.Token)
                 throw new InvalidDataException("Native association changed");
             connection.CaptureNative(packet.WireLength, packet.Body.Length);
-            if (favorNpcs is not null && await RelayAsync(packet, lease))
-            {
-                packet = await NativeFrame.ReadAsync(connection.Stream, lifetime.Token, allowIdleBeforeFrame: true);
-                continue;
-            }
-            // 同队成员之间的连接检查帧：原样按 route 转发（城镇组队 P2P 依赖它）。
-            if (RelayParty(packet, lease))
+            // Arena 不依赖副本服务；不合格的决斗帧也不能回落到同队 21B 透传。
+            bool relayed = lease.Context.Session.CurrentPvpArena is { } arena
+                ? await RelayArenaAsync(packet, lease, arena, lifetime.Token)
+                : lease.Context.Session.CurrentStreet is { } street
+                ? RelayStreet(packet, lease, street)
+                : (favorNpcs is not null && await RelayAsync(packet, lease)) || RelayParty(packet, lease);
+            if (relayed)
             {
                 packet = await NativeFrame.ReadAsync(connection.Stream, lifetime.Token, allowIdleBeforeFrame: true);
                 continue;

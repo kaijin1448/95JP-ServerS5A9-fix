@@ -2,6 +2,7 @@ using DfoServer.Game.Accounts;
 using DfoServer.Game.Characters;
 using DfoServer.Game.Skills;
 using DfoServer.Game.Pvp;
+using DfoServer.Network;
 using DfoServer.Persistence;
 using System.Text.Json;
 using static DfoServer.Testing.TcpPeer;
@@ -70,6 +71,7 @@ internal static class PvpArenaTcpTests
         host.Send(50, [3, 0, 0, 1, 2, 0, 0, 0, (byte)'p', (byte)'w', 0, 0]);
         host.Expect(1, 50, [1]);
         Actor(host, host.Id);
+        WaitingPlayer(host, host.Id);
         byte[] created = host.Expect(0, 41).Body;
         ushort room = U16(created, 2);
         Room(created, room, 1, 0, 0, (0, host.Id, 0));
@@ -94,6 +96,36 @@ internal static class PvpArenaTcpTests
         Seats(host, room, 1, (0, host.Id, 0), (1, guest.Id, 0));
         Ready(host, 0, false); Ready(host, 1, false);
 
+        await ArenaNativeAsync(checked((int)U32(host.LoginEndpoint, 13 + checked((int)U32(host.LoginEndpoint, 9)))),
+            U32(host.LoginEndpoint, 5), U32(guest.LoginEndpoint, 5), host.Id, guest.Id);
+        guest.Send(52, [7, 254]); guest.Barrier(); host.Barrier();
+        host.Send(52, [1, 254]); host.Barrier(); guest.Barrier();
+        host.Send(52, [7, 254]);
+        foreach (var peer in new[] { host, guest })
+        {
+            Seats(peer, room, 1, (0, host.Id, 0), (1, guest.Id, 0), (7, ushort.MaxValue, 254));
+            Ready(peer, 0, false); Ready(peer, 1, false);
+        }
+        host.Send(52, [7, 255]);
+        foreach (var peer in new[] { host, guest })
+        {
+            Seats(peer, room, 1, (0, host.Id, 0), (1, guest.Id, 0));
+            Ready(peer, 0, false); Ready(peer, 1, false);
+        }
+        host.Send(54, [3]);
+        foreach (var peer in new[] { host, guest })
+        {
+            State(peer, room, 1, 0, 0, 3);
+            Seats(peer, room, 3, (0, host.Id, 1), (1, guest.Id, 2));
+            Ready(peer, 0, false); Ready(peer, 1, false);
+        }
+        host.Send(54, [0]);
+        foreach (var peer in new[] { host, guest })
+        {
+            State(peer, room, 1, 0, 0, 1);
+            Seats(peer, room, 1, (0, host.Id, 0), (1, guest.Id, 0));
+            Ready(peer, 0, false); Ready(peer, 1, false);
+        }
         guest.Send(53, [1]);
         Ready(guest, 1, true); Ready(host, 1, true);
         guest.Send(59, [1, 0]);
@@ -124,13 +156,7 @@ internal static class PvpArenaTcpTests
         host.Send(53, [1]);
         foreach (var peer in new[] { host, guest })
         {
-            foreach (ushort id in new[] { host.Id, guest.Id })
-            {
-                byte[] player = peer.Expect(0, 2).Body;
-                That(player.Length > 36 && player[0] == 1 && U16(player, 1) == 1 && U16(player, 22) == id,
-                    "开战前恢复真实参战者完整Player，保留现有Actor引用");
-            }
-            peer.Expect(0, 11, [0]);
+            StartAssembly(peer, host.Id, guest.Id);
             Ready(peer, 0, false); Ready(peer, 3, false);
             peer.Expect(0, 45, [1, 2]);
             State(peer, room, 2, 0, 1, 2);
@@ -282,12 +308,8 @@ internal static class PvpArenaTcpTests
             host.Send(53, [1]);
             foreach (var peer in new[] { host, guest })
             {
-                foreach (ushort id in new[] { host.Id, guest.Id })
-                {
-                    byte[] player = peer.Expect(0, 2).Body;
-                    That(player[0] == 1 && U16(player, 22) == id, "返回后新局重新发布真实完整Player");
-                }
-                peer.Expect(0, 11, [0]); Ready(peer, 0, false); Ready(peer, 3, false);
+                StartAssembly(peer, host.Id, guest.Id);
+                Ready(peer, 0, false); Ready(peer, 3, false);
                 peer.Expect(0, 45, [1, 2]); State(peer, room, 2, 0, 1, 2);
             }
         }
@@ -324,11 +346,48 @@ internal static class PvpArenaTcpTests
         }
     }
 
-    static void WaitingPlayer(TcpPeer peer, ushort id)
+    internal static async Task ArenaNativeAsync(int port, uint a, uint b, ushort host, ushort guest)
+    {
+        using var first = await NativeChannelTcpTests.Connect(port);
+        using var second = await NativeChannelTcpTests.Connect(port);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await NativeChannelTcpTests.Send(first, a);
+        await NativeChannelTcpTests.Send(second, b);
+        byte[] probe = PartyRelayTests.CheckConnect(1, guest, 3);
+        byte[] request = PartyRelayTests.CheckConnect(1, guest, 0);
+        byte[] ack = [0, 1, 7, 0, 0, 0, 0, 0];
+        byte[] data = [8, 9, 0, 0, 0, 3, 0, 1, 0, 2, 5, 0];
+        // 首个连接可能仍在绑定；重试的是宿主发给客人的独立探测。
+        var receive = NativeFrame.ReadAsync(second.GetStream(), timeout.Token);
+        do
+        {
+            await first.GetStream().WriteAsync(NativeFrame.Build(a, b, PartyRelayTests.CheckConnect(0, host, 3)), timeout.Token);
+            await Task.WhenAny(receive, Task.Delay(50, timeout.Token));
+        } while (!receive.IsCompleted);
+        That((await receive).Body.SequenceEqual(PartyRelayTests.CheckConnect(0, host, 0)), "Native 房主初查适配");
+        async Task Send(byte[] body) => await second.GetStream().WriteAsync(NativeFrame.Build(b, a, body), timeout.Token);
+        await Send([..probe, 0, 0, 7, 0, 0, 0, 0, 0]); // 夹带房主席 ACK，整帧拒绝
+        await Send([..probe, ..data, ..ack]);
+        await Send(ack);
+        var reply = await NativeFrame.ReadAsync(first.GetStream(), timeout.Token);
+        That(reply.Association == b && reply.Route == a && reply.Body.AsSpan().SequenceEqual((byte[])[..request, ..data, ..ack]),
+            "Native 逐记录核席，只改初查，可靠数据及 ACK 原样保留");
+        That((await NativeFrame.ReadAsync(first.GetStream(), timeout.Token)).Body.SequenceEqual(ack), "Native 独立 ACK");
+    }
+
+    internal static void StartAssembly(TcpPeer peer, ushort first, ushort second)
+    {
+        Actor(peer, first); Actor(peer, second);
+        WaitingPlayer(peer, first); WaitingPlayer(peer, second);
+        peer.Expect(0, 11, [0]);
+        peer.Expect(0, 26, [0]);
+    }
+
+    internal static void WaitingPlayer(TcpPeer peer, ushort id)
     {
         var body = peer.Expect(0, 2).Body;
         That(body.Length > 36 && body[0] == 1 && U16(body, 1) == 1 && U16(body, 22) == id,
-            "装入等待室席位之前发送真实角色的完整Player");
+            "等待室或开战装配发送真实角色的完整Player");
     }
 
     static void Actor(TcpPeer peer, ushort id)

@@ -88,6 +88,7 @@ internal static class PvpTotalTeamTcpTests
             peer.Select(prepared: true, pvpTotalTeam: TeamBody("编队甲", 1, 2, 0)); peer.Barrier();
             string beforeRoom = f.Snapshot();
             peer.Send(50, [3, 0, 0, 0, 0, 0]); peer.Expect(1, 50, [1]); peer.Expect(0, 2);
+            PvpArenaTcpTests.WaitingPlayer(peer, peer.Id);
             var room = peer.Expect(0, 41).Body;
             That(U16(room, 11) == first, "代表修改样本确实位于本人占席的普通等候房");
             peer.Send(873, TeamBody("编队甲", 1, 2, 0));

@@ -65,6 +65,14 @@ internal static class PvpArenaWireTests
         var room = new PvpArenaRoom(0x1234, 0x128, "", PvpArenaMode.Team, 1, 2, "secret");
         var host = room.Join("host", 0x5678, 0)!;
         var guest = room.Join("guest", 0x4321, 1)!;
+        That(PvpTrainingRequests.Seat([7, 254]) is { Seat: 7, State: 254 } &&
+            PvpTrainingRequests.Seat([7, 255]) is { Seat: 7, State: 255 }, "52 保留开关席状态");
+        foreach (byte[] bad in new byte[][] { [7], [8, 254], [7, 255, 0] })
+            Reject<InvalidDataException>(() => PvpTrainingRequests.Seat(bad), "52 只接受八席范围内两字节请求");
+        var relay = room.View() with { Mode = PvpArenaMode.Relay };
+        That(PvpArenaPackets.Room(relay)[9] == 3 && PvpArenaPackets.State(relay)[6] == 3 &&
+            PvpArenaPackets.SeatList(relay)[2] == 3 && PvpArenaPackets.Start(relay) is [1, 3] &&
+            PvpArenaPackets.Left(relay, 1)[2] == 3, "擂台在 41/42/43/45 和离席通知统一使用模式3");
         That(room.SetReady(guest.Token, true), "包体夹具包含实际准备成员");
         That(PvpArenaPackets.Room(room.View()).SequenceEqual(Convert.FromHexString(
             "01003412020100010002017856022143FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF0000000000")),

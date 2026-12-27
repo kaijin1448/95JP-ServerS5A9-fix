@@ -22,6 +22,8 @@ internal sealed class GuildProjection(InventoryProjection inventory, TownPresenc
         bool CanSend() => context.Session.Ready && context.Session.Selected?.Id == initiator;
         if (outcome.Inventory is { } change)
             await inventory.RefreshAsync(context, change);
+        // 客户端 NOTI 0x2AE 的 flag=0 分支同时负责「弹窗」和「按钮复位」，没有只复位不弹的值；
+        // 因此失败仍发原标志位，误导文案由 PVF dstr 0xB47A 改成通用说明（全 exe 仅此一处引用）。
         await context.Notify(NotiPacketType.REPLY_GUILD_CREATE_PERMIT, [outcome.Flag], "guild_permit_reply", CanSend);
         if (outcome.Flag != 1 || context.Session.CaptureGuildMembership(initiator) is not { } receipt)
             return;

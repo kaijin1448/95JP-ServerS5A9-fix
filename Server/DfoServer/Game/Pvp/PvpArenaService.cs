@@ -131,6 +131,9 @@ internal sealed partial class PvpArenaService
     public PvpArenaNotice[] Move(GameSession session, byte seat, byte team, bool spectator) => Change(session,
         member => !member.Room.IsMatching && member.Room.Move(member.Token, seat, team, spectator), PvpArenaNoticeKind.Seats);
 
+    internal PvpArenaNotice[] SetSeatClosed(GameSession session, byte seat, bool closed) => Change(session,
+        member => !member.Room.IsMatching && member.Room.SetSeatClosed(member.Token, seat, closed), PvpArenaNoticeKind.Seats);
+
     public PvpArenaNotice[] Configure(GameSession session, PvpArenaMode mode, ushort map) =>
         catalog.IsMapIndex(map) ? Change(session, member => !member.Room.IsMatching && member.Room.Configure(member.Token, mode, map), PvpArenaNoticeKind.State) : [];
 

@@ -324,6 +324,7 @@ internal sealed partial class TownProjection(TownCatalog towns, CharacterStatCom
     }
     public async Task<TownCharacterProjection> EnterAsync(GameConnectionContext context, bool resumeTown = false)
     {
+        context.Session.StreetAreaPeers = character => AreaPeers(context, character);
         marriage?.PrepareInitialization(context);
         if (devil is not null) context.Session.InitializeDevilContract(devil, timer.GetUtcNow());
         titles?.PrepareInitialization(context);
@@ -816,13 +817,14 @@ internal sealed partial class TownProjection(TownCatalog towns, CharacterStatCom
         context.Sender.ClearScene(SceneActorClear.Preserve).GetAwaiter().GetResult();
     }
 
-    internal static void QueuePvpReturn(GameConnectionContext context, Character character, Func<bool> current)
+    internal static void QueuePvpReturn(GameConnectionContext context, Character character, Func<bool> current,
+        IReadOnlyList<Character>? peers = null)
     {
         // 清席仅撤销房间引用；必须显式恢复城镇场景，避免仍在练习场时重置读取空房间。
         using var publication = context.Sender.QueuePublication(current);
         context.Sender.Post(0, (ushort)NotiPacketType.USER_STATE, TownPackets.ActorState(character.Id), "pvp_return_town_state", current);
         context.Sender.Post(0, (ushort)NotiPacketType.USER_AREA, TownPackets.Position(character, true), "pvp_return_town_area", current);
-        context.Sender.Post(0, (ushort)NotiPacketType.AREA_USERS, TownPackets.Transition(character), "pvp_return_town_scene", current);
+        context.Sender.Post(0, (ushort)NotiPacketType.AREA_USERS, TownPackets.Transition(character, areaUsers: peers), "pvp_return_town_scene", current);
     }
 
     internal void QueueRaidArrival(GameConnectionContext context, Character character, Func<bool> current)

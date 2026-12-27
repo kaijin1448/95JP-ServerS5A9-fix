@@ -244,6 +244,7 @@ internal sealed partial class GameSession(ICharacterRepository repository, TownC
                 });
             if (expected is not null && (character.Id != expected.Id || character.Slot != expected.Slot || character.Name != expected.Name))
                 throw new InvalidOperationException("Selection published roster identity changed");
+            character = RecoverStreetDefeat(character);
             if (BeastChannel.IsEntry(ChannelEntry) && !BeastChannel.Eligible(character.Level, character.CompletedQuests.Contains(BeastChannel.EntryQuest)))
                 throw new InvalidDataException("魔兽频道要求90级并完成5927");
             // 普通选角与原生换频道共用此门禁；拒绝发生在修复、扣费和位置保存之前。
@@ -413,6 +414,7 @@ internal sealed partial class GameSession(ICharacterRepository repository, TownC
 
     void Invalidate(string reason, DepartureNotices notices, bool publishExpertJob = true)
     {
+        DetachStreet();
         ResetStrongway2019Matching();
         CheckpointPcRoomTimePoint();
         bool warPersistenceFailed = false;
