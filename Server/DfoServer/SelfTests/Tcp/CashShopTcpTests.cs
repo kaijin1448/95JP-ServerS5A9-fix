@@ -158,6 +158,7 @@ internal static partial class CashShopTcpTests
             string beforeInsufficientFunds = Snapshot();
             peer.Send(64, body);
             Bytes(peer.Expect(1,64).Body, [0,0,0], "开启期限调试仍拒绝点券不足");
+            peer.Expect(0, 502, Network.Builders.ServerNoticePackets.Chat("商城支付余额不足，请检查所需货币。"));
             peer.Barrier();
             That(Snapshot() == beforeInsufficientFunds, "点券不足不改变库存、邮件、钱包、审计或促销累计订单和赠礼账本");
             That(Command("cash-shop-expiration off") == "OK {\"ignoreAbsoluteExpiration\":false}", "GM关闭后回读实际状态");

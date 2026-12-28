@@ -6,7 +6,7 @@
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <AssemblyName>DfoServer</AssemblyName>
-    <Version>1.0.8</Version>
+    <Version>1.0.9</Version>
   </PropertyGroup>
   <!-- 独立发行保留 DLL 命令入口，只移除本机可执行外壳。 -->
   <PropertyGroup Condition="'$(ServerDllPackage)' == 'true'">

@@ -63,8 +63,8 @@ internal static class MaterialExchangeTests
             foreach (var blocked in new[] { item.Core with { Value = 1 }, item.Core with { EquipmentLockId = 1 }, item.Core with { ExpireTime = 1 } })
             {
                 var input = current with { Inventory = before with { Items = before.Items.Replace(item, item with { Core = blocked }) } };
-                That(service.Buy(input, weapon, out _) is { Accepted: false, Error: 10 } && current.Inventory == before,
-                    "either material shortage/lock/expiry rejects whole recipe");
+                That(service.Buy(input, weapon, out _) is { Accepted: false, Error: 1 } && current.Inventory == before,
+                    "either material shortage/lock/expiry rejects whole recipe as an unmet purchase condition");
             }
         }
         var extra = new InventoryItem(4, Bag(4), sky with { Value = 600 });

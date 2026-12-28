@@ -125,7 +125,7 @@ internal static class GuildPermitHandlerTests
             online.Register(inviteeOwner, inviteePeer.Session);
 
             using var log = new ServerLog(Path.Combine(root, "Logs"));
-            var handler = new GuildHandler(directory, permits, online, owners, log, guild);
+            var handler = new GuildHandler(directory, permits, online, owners, log, guild, null, repository);
             var commands = new GameCommandRegistry();
             handler.Register(commands);
             commands.Seal();
@@ -221,7 +221,9 @@ internal static class GuildPermitHandlerTests
                 invitee.Id, "guild-permit-invitee", DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 60));
             inviteePeer.Clear();
             await Dispatch(inviteePeer, 0x02E6, [0x01]);
-            Only(inviteePeer, 1, 0x02E6, [0x00, 0x03, 0x00], "★ 创建者已换角时回失败码 3，不提交建会");
+            That(inviteePeer.Sent.Count == 2 && At(inviteePeer.Sent, 0, 1, 0x02E6, [0x00, 0x22, 0x00]) &&
+                At(inviteePeer.Sent, 1, 0, 502, ServerNoticePackets.Information("创建者的账号正在线上，请稍后再试。")),
+                "★ 创建者已换角时回静默 34 并只补一条 502，不提交建会（实发 " + Describe(inviteePeer.Sent) + "）");
             That(repository.GuildOf(creator.Id) is null && Gold(repository, creatorOwner, creator.Id) == 1_000_000,
                 "创建者身份不符时不动任何人的钱");
 
@@ -275,7 +277,9 @@ internal static class GuildPermitHandlerTests
             permits.Register(new(2, "OtherGuild", "other-guild", "", creator.Id, creatorOwner.Account,
                 invitee.Id, inviteeOwner.Account, DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 60));
             await Dispatch(inviteePeer, 0x02E6, [0x01]);
-            Only(inviteePeer, 1, 0x02E6, [0x00, 0x27, 0x00], "已入会认可答复使用本版错误表39，不沿用邀请错误码23");
+            That(inviteePeer.Sent.Count == 2 && At(inviteePeer.Sent, 0, 1, 0x02E6, [0x00, 0x22, 0x00]) &&
+                At(inviteePeer.Sent, 1, 0, 502, ServerNoticePackets.Information("该角色已经在公会中，无法作为创建成员。")),
+                "已入会认可答复回静默 34 并只补一条 502（实发 " + Describe(inviteePeer.Sent) + "）");
             That(Gold(repository, creatorOwner, creator.Id) == 700_000 && permits.Count == 0,
                 "已入会的认可被拒绝，不重复扣费或保留旧申请");
             That(creatorPeer.Sent.Count == 2 && At(creatorPeer.Sent, 0, 0, 0x02AE, [0x02]) &&
@@ -337,10 +341,14 @@ internal static class GuildPermitHandlerTests
             var poorInvitee = repository.Create(seqInviteeOwner, new("PoorInvitee", Room, null) { Level = 60 });
             await using var poorInviteePeer = new Peer(seqInviteeOwner, Ready(repository, towns, seqInviteeOwner, poorInvitee.Slot), 4);
             online.Register(seqInviteeOwner, poorInviteePeer.Session);
-            permits.Register(Pending(poorAwayId, "guild-permit-poor", poorInvitee.Id, "穷公会"));
+            permits.Register(Pending(poorAwayId, "guild-permit-poor", poorInvitee.Id, "穷公会") with { InitiatorName = "PoorAway" });
             await Dispatch(poorInviteePeer, 0x02E6, [0x01]);
-            Only(poorInviteePeer, 1, 0x02E6, [0x00, 0x67, 0x00],
-                "★ 离线提交失败回 103（「公会邀请的等待时间已达到上限」），不弹成功文案");
+            That(poorInviteePeer.Sent.Count == 2 && At(poorInviteePeer.Sent, 0, 1, 0x02E6, [0x00, 0x22, 0x00]) &&
+                At(poorInviteePeer.Sent, 1, 0, 502, ServerNoticePackets.Information("金币不足，无法支付建会费用。")),
+                "★ 离线提交失败回静默 34 并只补一条 502（实发 " + Describe(poorInviteePeer.Sent) + "）");
+            That(Scalar(path, "SELECT body FROM mailbox_messages WHERE recipient_id=" + poorAwayId) is string mail &&
+                mail.Contains("金币不足", StringComparison.Ordinal),
+                "★ 创建者离线失败原因落成系统邮件，下次上线打开邮箱即可看到");
             That(Scalar(path, "SELECT count(*) FROM guilds") is 3L && Scalar(path, "SELECT gold FROM characters WHERE id=" + poorAwayId) is 0L &&
                 Scalar(path, "SELECT count(*) FROM guild_members WHERE character_id=" + poorInvitee.Id) is 0L,
                 "★ 失败的离线建会不建会、不扣钱、不写成员行");
@@ -361,7 +369,9 @@ internal static class GuildPermitHandlerTests
             online.Register(seqInviteeOwner, poorOnlineInviteePeer.Session);
             permits.Register(Pending(poorOnline.Id, "guild-permit-poor-online", poorOnlineInvitee.Id, "穷公会在线"));
             await Dispatch(poorOnlineInviteePeer, 0x02E6, [0x01]);
-            Only(poorOnlineInviteePeer, 1, 0x02E6, [0x00, 0x22, 0x00], "在线创建者金币不足时认可方回 34");
+            That(poorOnlineInviteePeer.Sent.Count == 2 && At(poorOnlineInviteePeer.Sent, 0, 1, 0x02E6, [0x00, 0x22, 0x00]) &&
+                At(poorOnlineInviteePeer.Sent, 1, 0, 502, ServerNoticePackets.Information("金币不足，无法支付建会费用。")),
+                "★ 在线创建者金币不足：认可方回 34 并补 502 说明（实发 " + Describe(poorOnlineInviteePeer.Sent) + "）");
             That(poorOnlinePeer.Sent.Count == 2 && At(poorOnlinePeer.Sent, 0, 0, 0x02AE, [0x02]) &&
                 At(poorOnlinePeer.Sent, 1, 0, 502, ServerNoticePackets.Information("金币不足，无法支付建会费用。")),
                 "★ 创建者收到 0x2AE[2] 静默复位与 NOTI502「金币不足，无法支付建会费用。」");

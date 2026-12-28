@@ -2356,7 +2356,7 @@ internal static partial class FormalDungeonSessionTests
                     receipt!.Materials is [{ ItemId: material, Remaining: 0 }],
                     "单请求跨两槽精确扣八材，首槽删除、后槽保留原UID及一件，ACK材料基数对应首旧槽");
             }
-            else Rejected(f, before, sql, result, 10, "可用材料不足不消费其他合格槽或占用额度 " + test.Name);
+            else Rejected(f, before, sql, result, 1, "可用材料不足不消费其他合格槽或占用额度 " + test.Name);
             Console.WriteLine(JsonSerializer.Serialize(new { kind = "batch-material", test.Name, firstCount = 3, secondCount = test.Second,
                 test.Locked, test.Expiring, count = 2, required = 8, result.Accepted, result.Error }));
         }

@@ -116,6 +116,20 @@ internal static class PartyApplyToMemberTests
             That(parties.Current(leader.Session) is { Members.Length: 2, Leader: 0 } fixture,
                 "夹具队伍为普通队员场景");
 
+            await Dispatch(member, CmdPacketType.CHANGE_HOST, [0]);
+            That(member.Frames is [(0, 502, var host)] && host.SequenceEqual(
+                ServerNoticePackets.Information("无法委任队长，请检查队长权限和队员状态。")), "委任失败不冒用匹配或街头争霸错误");
+            ClearAll();
+            await Dispatch(member, CmdPacketType.WALKOUT_PARTY_MEMBER, [0]);
+            That(member.Frames is [(1, 14, [0, 8, 0]), (0, 502, var denied)] &&
+                denied.SequenceEqual(ServerNoticePackets.Information("只有队长可以移除其他队员。")), "非队长踢人不是空槽");
+            await Dispatch(leader, CmdPacketType.WALKOUT_PARTY_MEMBER, [3]);
+            That(leader.Frames is [(1, 14, [0, 4, 0]), (0, 502, var empty)] &&
+                empty.SequenceEqual(ServerNoticePackets.Information("该位置没有队员。")), "空槽拒绝不修改队伍");
+            await Dispatch(applicant, CmdPacketType.SET_PARTY_INFO, Convert.FromHexString("010504000000000500000000000007"));
+            That(applicant.Frames is [(1, 12, [0, 21, 0]), (0, 502, var info)] &&
+                info.SequenceEqual(ServerNoticePackets.Information("当前无法修改队伍信息，请检查队伍状态和设置。")), "静默ACK12补一次提示");
+
             // 1) 外人 A 向普通队员 M 申请：C2S10 13B mode0，NOTI7 直达 M 本人，不转队长。
             ClearAll();
             await Dispatch(applicant, CmdPacketType.REQUEST_PEER, Request(member.Session.Selected!.Id, 0x11223344));

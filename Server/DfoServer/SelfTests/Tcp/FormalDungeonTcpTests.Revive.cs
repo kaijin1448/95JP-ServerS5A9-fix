@@ -70,6 +70,7 @@ internal static partial class FormalDungeonTcpTests
         peer.Send(40, [0x74, 0, 4, 1, 0, 0]); peer.Expect(0, 32, [key[0], key[1], 0, 0]);
         before = Assets();
         peer.Send(64, purchase); peer.Expect(1, 64, [0, 0, 0]);
+        peer.Expect(0, 502, Network.Builders.ServerNoticePackets.Chat("商城支付余额不足，请检查所需货币。"));
         peer.Send(41, key); peer.Expect(1, 41, [0, 1, 0]); peer.Barrier();
         That(Assets() == before, "无点券购买和零币复活失败均不改资产、revision或死亡计时");
         // 等待回城事件本身（读超时 5 秒），不再固定休眠到期限之后。

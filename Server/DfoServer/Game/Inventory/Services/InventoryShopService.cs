@@ -14,6 +14,8 @@ internal sealed class InventoryShopService(ItemCatalog catalog, NpcShopCatalog s
 {
     public TimeProvider Clock { get; } = clock ?? TimeProvider.System;
     public bool EpicRoadAvailable { get; } = epicRoadAvailable;
+    // CMD21 的 10 只适用于金额不足；CMD22 的 235 是不能出售，不能借用购买限额或其他命令的锁定码。
+    const ushort BuyConditionsUnmet = 1, CannotSell = 235;
     static readonly int[] CubeItemIds = [3033, 3034, 3035, 3036, 3037, 3262];
 
     public InventoryResult Buy(Character character, BuyItemRequest request, out ShopPurchaseReceipt? receipt, DateTimeOffset? utcNow = null,
@@ -62,7 +64,7 @@ internal sealed class InventoryShopService(ItemCatalog catalog, NpcShopCatalog s
         after = after with { Gold = checked(after.Gold - (uint)goldCost) };
         var spent = InventoryMaterialConsumptionService.Plan(after, price.Materials, pieces, now, multiplier: count);
         if (!spent.Accepted)
-            return InventoryResult.Reject(10);
+            return InventoryResult.Reject(BuyConditionsUnmet);
         var paid = spent.Plan!.After;
         var materials = ImmutableArray.CreateBuilder<ShopMaterialBalance>();
         foreach (int itemId in price.Materials.Select(material => material.ItemId).Distinct())
@@ -191,7 +193,7 @@ internal sealed class InventoryShopService(ItemCatalog catalog, NpcShopCatalog s
     {
         var before = character.Inventory;
         if (request.Position.List is not (InventoryListType.Main or InventoryListType.Pet or InventoryListType.GuildMedal or InventoryListType.Talisman or InventoryListType.PersonalCargo or InventoryListType.Equipment))
-            return InventoryResult.Reject();
+            return InventoryResult.Reject(CannotSell);
         // 晶块槽是账号钱包的投影，没有可供删除或解锁的实体 UID。
         if (request.Position.List == InventoryListType.Main)
             foreach (int itemId in CubeItemIds)
@@ -199,17 +201,17 @@ internal sealed class InventoryShopService(ItemCatalog catalog, NpcShopCatalog s
                     return SellWalletCube(character, request, kind, itemId);
         var source = before.Find(request.Position);
         if (source is null || source.Core.EquipmentLockId != 0)
-            return InventoryResult.Reject(0xd6);
+            return InventoryResult.Reject(CannotSell);
         if (!shops.CanSell(source.Core.ItemId))
-            return InventoryResult.Reject();
+            return InventoryResult.Reject(CannotSell);
         var now = Clock.GetUtcNow();
         if (source.IsExpired(now.ToUnixTimeSeconds()))
-            return InventoryResult.Reject();
+            return InventoryResult.Reject(CannotSell);
         int count = InventoryStackRuleService.NormalizeMoveCount(source.Core, request.Count);
         var template = catalog.Get(source.Core.ItemId);
         // 时装穿戴后位于 Equipment，不能只靠容器排除；宠物蛋和成宠仍按原事务出售。
         if (template.Kind == ItemKind.Avatar || template.PvpFreeEquipment)
-            return InventoryResult.Reject();
+            return InventoryResult.Reject(CannotSell);
         // 交易商人按名册收购价结算；名册只列兑换/特殊交易或不在名册内的商品沿用模板价。
         int price = shops.TradingSellGold(request.NpcContext, source.Core.ItemId)
             ?? template.ShopPrice.GetSellGold(source.Core.Durability, template.Durability);
@@ -225,7 +227,7 @@ internal sealed class InventoryShopService(ItemCatalog catalog, NpcShopCatalog s
             var previous = before.ShopPurchases.SingleOrDefault(key.SameKey);
             int used = previous?.Effective(key.Day) ?? 0;
             if ((long)used + count > saleLimit.Count)
-                return InventoryResult.Reject(0x85);
+                return InventoryResult.Reject(CannotSell);
             key = key with { Count = used + count };
             deadline = Math.Min(deadline ?? long.MaxValue, DailyBoosterUsage.NextReset(now).ToUnixTimeSeconds());
             planned = before with { ShopPurchases = previous is null ? before.ShopPurchases.Add(key) : before.ShopPurchases.Replace(previous, key) };
@@ -241,10 +243,10 @@ internal sealed class InventoryShopService(ItemCatalog catalog, NpcShopCatalog s
         var before = character.Inventory;
         // 钱包与邮件相同，必须明确出售正数且足额；畸形数量不能扩大成整笔余额。
         if (request.Count <= 0 || request.Count > CurrencyWallet.Get(before, kind))
-            return InventoryResult.Reject();
+            return InventoryResult.Reject(CannotSell);
         var template = catalog.Get(itemId);
         if (template.Kind != ItemKind.Material || !shops.CanSell(itemId))
-            return InventoryResult.Reject();
+            return InventoryResult.Reject(CannotSell);
         int price = template.ShopPrice.GetSellGold(0, template.Durability);
         long gold = (long)before.Gold + (long)price * request.Count;
         if (gold > int.MaxValue || gold > new CurrencyService(goldLimits).CarryLimit(character))

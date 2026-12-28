@@ -112,6 +112,7 @@ internal static partial class PvpTrainingTcpTests
             peer.Send(33,[33,0,0x70,0x0A,0x40,0,0]);peer.Expect(1,33,[1,0x70,0x0A,0,2,0,0]);peer.Barrier();
             That(before==f.Snapshot(),"重复消费同一正式事实不新增事务或revision");
             peer.Send(12,Convert.FromHexString("000304000000000500000000000007"));peer.Expect(1,12,[0,21,0]);
+            peer.Expect(0,502,Network.Builders.ServerNoticePackets.Information("当前无法创建队伍，请检查队伍状态和设置。"));
             peer.Send(52,[0,254]);peer.Expect(0,43,[(byte)id,(byte)(id>>8),10,1,0,0,255,255]);PvpArenaTcpTests.TownReturn(peer, position);peer.Barrier();
             That(before==f.Snapshot(),"训练退出清房间且不改原位置、角色资产及接取UUID");
             Round(peer,1,1202,2,true);peer.Barrier();

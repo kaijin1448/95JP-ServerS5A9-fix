@@ -95,6 +95,9 @@ internal sealed class SocialHandler(ISocialStore store, SocialService service, O
         log.Write(result.Accepted ? "social_committed" : "social_rejected", new { Connection = context.Id, Character = actor.Character.Id,
             packet.Opcode, result.Error, Target = result.Person?.Id });
         await context.Reply(opcode, ack, "social_result", actor.IsCurrent);
+        if (opcode == CmdPacketType.REGISITER_TO_BLACKLIST && result.Error == 235)
+            await context.Notify(NotiPacketType.SERVER_NOTICE_MESSAGE,
+                ServerNoticePackets.Information("请先解除冒险团好友关系，再将该角色加入黑名单。"), "blacklist_account_friend", actor.IsCurrent);
         if (result.Accepted)
         {
             if (opcode == CmdPacketType.ACCOUNT_FRIEND_DELETE)

@@ -49,7 +49,7 @@ internal static partial class ShopTcpTests
             peer.Expect(0, 14);peer.Barrier();CheckCommitted();
             string paid = State();
             Buy(peer, item, 1, 257, 328);
-            peer.Expect(1, 21, [0, 10, 0]);peer.Barrier();
+            peer.Expect(1, 21, [0, 1, 0]);peer.Barrier();
             That(State() == paid, "第二次材料不足时金币、双材料、装置与审计全部不变");
         }
         using (var peer = Open(fixture)) { peer.Select();peer.Barrier();CheckCommitted(); }

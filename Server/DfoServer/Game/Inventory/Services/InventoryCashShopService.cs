@@ -420,7 +420,7 @@ internal sealed partial class InventoryCashShopService(ItemCatalog catalog, Cash
         var cashPaymentStart = paid;
         long cera = CurrencyWallet.Get(paid, CurrencyKind.Cera);
         if (hongbaoCera > 0 && hongbaoCera > hongbao!.DailyCeraLimit) return InventoryResult.Reject(17);
-        if (cera < cashOnly) return InventoryResult.Reject(10);
+        if (cera < cashOnly) return InventoryResult.Reject(10) with { RejectReason = "cash_shop_payment_insufficient" };
         if (cashOnly > 0) paid = CurrencyWallet.Set(paid, CurrencyKind.Cera, cera - cashOnly);
         long paidCera = cashOnly;
         long actualCera = cashOnly, actualToken = 0, actualHappy = 0;
@@ -437,7 +437,7 @@ internal sealed partial class InventoryCashShopService(ItemCatalog catalog, Cash
             else actualHappy += take;
         }
         if (paidCera != total)
-            return InventoryResult.Reject(10);
+            return InventoryResult.Reject(10) with { RejectReason = "cash_shop_payment_insufficient" };
         var cashPaymentPaid = paid;
         if (mileageCost > paid.AccountWallet.Mileage) return InventoryResult.Reject(10) with { RejectReason = "mileage_insufficient" };
         paid = paid with { AccountWallet = paid.AccountWallet with
@@ -446,7 +446,7 @@ internal sealed partial class InventoryCashShopService(ItemCatalog catalog, Cash
         foreach (var (kind, amount) in new[] { (CurrencyKind.Gold, gold), (CurrencyKind.WinPoint, winPoints) })
         {
             var spent = CurrencyService.Spend(paid, kind, checked((int)amount));
-            if (!spent.Accepted) return InventoryResult.Reject(10);
+            if (!spent.Accepted) return InventoryResult.Reject(10) with { RejectReason = "cash_shop_payment_insufficient" };
             paid = spent.Plan!.After;
         }
         paid = paid with { AvatarExpansion = avatarExpansion, CargoCapacity = cargoCapacity, ShopPurchases = shopPurchases };

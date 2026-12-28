@@ -135,7 +135,8 @@ internal static partial class CashShopTcpTests
         {
             peer.Select(2); peer.Barrier();
             string before = Snapshot();
-            peer.Send(64, purchase); peer.Expect(1, 64, [0, 0, 0]); peer.Barrier();
+            peer.Send(64, purchase); peer.Expect(1, 64, [0, 0, 0]);
+            peer.Expect(0, 502, Network.Builders.ServerNoticePackets.Chat("商城支付余额不足，请检查所需货币。")); peer.Barrier();
             That(Snapshot() == before, "仓库券不跨容器消费，余额不足时不自动开通");
         }
         await fixture.StopAsync();

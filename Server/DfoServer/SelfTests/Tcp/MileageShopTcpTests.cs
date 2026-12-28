@@ -59,7 +59,8 @@ internal static class MileageShopTcpTests
             peer.ExpectedOpenEvents = [282, 2449, 414, 181, ServerEventService.NolanVisibilityId]; // 本夹具已明确持久off，后续单独验证on/off及时段。
             peer.Select();
             var before = State();
-            Buy(peer, 1000154); peer.Expect(1, 64, [0, 0, 0]); peer.Barrier();
+            Buy(peer, 1000154); peer.Expect(1, 64, [0, 0, 0]);
+            peer.Expect(0, 502, Network.Builders.ServerNoticePackets.Chat("积分商城当前未开放。")); peer.Barrier();
             That(State() == before, "活动关闭的积分请求即使余额足够也不变更资产");
             Gm("event on 266");
             Events(peer, true); Limits(peer.Expect(0, 706).Body, 0); peer.Barrier();
@@ -71,7 +72,8 @@ internal static class MileageShopTcpTests
             Item(peer.Expect(0, 14).Body, 490705481, 1);
             Balance(peer, 7495, 0); Limits(peer.Expect(0, 706).Body, 1); peer.Barrier();
             before = State();
-            Buy(peer, 1000161); peer.Expect(1, 64, [0, 0, 0]); peer.Barrier();
+            Buy(peer, 1000161); peer.Expect(1, 64, [0, 0, 0]);
+            peer.Expect(0, 502, Network.Builders.ServerNoticePackets.Chat("该商品已达到购买上限。")); peer.Barrier();
             That(State() == before, "限购按商品份数提交，重复购买拒绝且不扣积分");
             Buy(peer, 100050); Ack(peer, 100050);
             Item(peer.Expect(0, 14).Body, 37, 1);
@@ -96,7 +98,8 @@ internal static class MileageShopTcpTests
                 "历史金库工具兑换只消费原工具并扩大容量");
             peer.Barrier(packet => That(packet.Opcode is not (53 or 427 or 537), "预付工具兑换不重复扣款，也不凭商品原价重复返积分"));
             Gm("event off 266"); Events(peer, false); peer.Barrier();
-            before = State(); Buy(peer, 1000154); peer.Expect(1, 64, [0, 0, 0]); peer.Barrier();
+            before = State(); Buy(peer, 1000154); peer.Expect(1, 64, [0, 0, 0]);
+            peer.Expect(0, 502, Network.Builders.ServerNoticePackets.Chat("积分商城当前未开放。")); peer.Barrier();
             That(State() == before, "在线关闭入口同时阻止新的积分购买");
             var now = clock.GetUtcNow();
             Gm($"event schedule 266 {now.AddSeconds(1):yyyy-MM-ddTHH:mm:sszzz} {now.AddSeconds(3):yyyy-MM-ddTHH:mm:sszzz}");
@@ -118,13 +121,15 @@ internal static class MileageShopTcpTests
             Bytes(selected.Single(p => p.Opcode == 427).Body, Build(w => { w.Write((byte)0); w.Write(7500); w.Write(5); }),
                 "同账号另一角色恢复余额和消费累计，不另建角色积分");
             Limits(peer.MileageLimits, 1); peer.Barrier();
-            Buy(peer, 1000161); peer.Expect(1, 64, [0, 0, 0]); peer.Barrier();
+            Buy(peer, 1000161); peer.Expect(1, 64, [0, 0, 0]);
+            peer.Expect(0, 502, Network.Builders.ServerNoticePackets.Chat("该商品已达到购买上限。")); peer.Barrier();
         }
         using (var peer = Open(fixture, "mileage-other"))
         {
             peer.Create("MileageOther"); peer.ExpectedOpenEvents = [282, 2449, 414, 181, ServerEventService.NolanVisibilityId, 266];
             peer.Select(); Limits(peer.MileageLimits, 0); peer.Barrier();
-            var before = State(); Buy(peer, 1000154); peer.Expect(1, 64, [0, 0, 0]); peer.Barrier();
+            var before = State(); Buy(peer, 1000154); peer.Expect(1, 64, [0, 0, 0]);
+            peer.Expect(0, 502, Network.Builders.ServerNoticePackets.Chat("积分不足，无法购买该商品。")); peer.Barrier();
             That(State() == before, "另一账号既不借用积分，也不继承商品已购次数");
         }
         await fixture.StopAsync();

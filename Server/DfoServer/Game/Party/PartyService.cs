@@ -315,10 +315,11 @@ internal sealed partial class PartyService
         // C2S12/C2S11（Docs\协议\副本.md:308 的 01DC9B30 过滤 + 01DC9C70/01DC9DEE 发送段），
         // 开战后一律拒绝等于把官方的自动组队链掐死（退队后回不来的根因）。
         // 其余情况（跨团、单方在团、超时空/普雷）保持原拒绝。
+        // Handler 仅在找不到在线目标时回 3；已找到但不满足组队条件回 19。
         bool sameRaid = SameStartedSquadRaid(source, target);
         if (blocked || a is null || b is null || !sameRaid && (source.StartedRaid is not null || target.StartedRaid is not null) ||
             a.Actor.Owner.Account == b.Actor.Owner.Account || a.Identity.Channel != b.Identity.Channel || Blocked(a, b))
-            return Reject();
+            return Reject(19);
         if (inviteAntiEvil is null) throw new InvalidOperationException("组队邀请缺少抗魔计算器");
         // 显示邀请创建时的源角色资料；资源计算不占用双方owner或共享队伍锁。
         var character = a.Identity.Character;
@@ -326,7 +327,7 @@ internal sealed partial class PartyService
             StaminaRecoveryService.Percent(character.Inventory, timer.GetUtcNow()), checked((ushort)inviteAntiEvil(character)));
         return Pair(a, b, () =>
         {
-            if (!a.Identity.IsUnchanged() || !b.Identity.IsUnchanged()) return Reject();
+            if (!a.Identity.IsUnchanged() || !b.Identity.IsUnchanged()) return Reject(19);
             lock (gate)
             {
                 var now = timer.GetUtcNow();
@@ -335,7 +336,7 @@ internal sealed partial class PartyService
                     old.Active = false;
                     invitations.Remove(InvitationKey(old.Source.Actor.Character.Id, old.Target.Actor.Character.Id));
                 }
-                if (!a.IsCurrent() || !b.IsCurrent() || !source.CanChangeTownParty || !target.CanChangeTownParty) return Reject();
+                if (!a.IsCurrent() || !b.IsCurrent() || !source.CanChangeTownParty || !target.CanChangeTownParty) return Reject(19);
                 var pa = Find(a); var pb = Find(b);
                 // 双方已在同一队伍：重发邀请只是幂等确认（客户端换图后队伍面板/成员对象可能已丢，
                 // 但服务端队伍没变），不是容量问题，不能回 4「队伍人员已满」。
@@ -426,7 +427,7 @@ internal sealed partial class PartyService
                 }
                 else
                 {
-                    if (AllocateId() == ushort.MaxValue) return Reject();
+                    if (AllocateId() == ushort.MaxValue) return Reject(19);
                     a.Actor.Session.AdvancePartyMembership();
                     b.Actor.Session.AdvancePartyMembership();
                     party = new(nextId, [a, b with { Slot = 1 }], 0, ++revision);
@@ -491,9 +492,9 @@ internal sealed partial class PartyService
                 var party = Find(member);
                 if (party is null) return Reject(19);
                 var own = party.Members.Single(m => ReferenceEquals(m.Actor.Session, session));
-                if (kickSlot is not null && (party.Leader != own.Slot || kickSlot == own.Slot)) return Reject(4);
+                if (kickSlot is not null && (party.Leader != own.Slot || kickSlot == own.Slot)) return Reject(8);
                 var removed = kickSlot is { } slot ? party.Members.FirstOrDefault(m => m.Slot == slot) : own;
-                if (removed is null) return Reject(19);
+                if (removed is null) return Reject(4);
                 return new PartyResult(0, Remove(party, [removed], kickSlot is not null ? removed : null));
             }
         });

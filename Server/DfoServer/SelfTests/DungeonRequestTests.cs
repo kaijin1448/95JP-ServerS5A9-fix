@@ -70,6 +70,15 @@ internal static class DungeonRequestTests
             DungeonHandler.SelectionErrorForReason("fatigue-exhausted") == DungeonSelectionError.MemberFatigueOrClearCondition &&
             DungeonHandler.SelectionErrorForReason("entry-item-required:490000001", true) == DungeonSelectionError.GroupMaterials,
             "进入次数耗尽及已有疲劳/材料拒绝原因映射到已核对的ACK16提示分支");
+        foreach (var (reason, code) in new (string, byte)[]
+        {
+            ("dimension-daily-exhausted", 246), ("dazzlement-daily-entry-exhausted", 246),
+            ("grief-tower-invitation-required", 17), ("evildom-war-fatigue-required", 22),
+            ("evildom-war-incount-exhausted", 246), ("grief-tower-account-quota-exhausted", 246),
+            ("incount-resource-unavailable", 9), ("grief-tower-item-catalog-unavailable", 9)
+        })
+            Bytes(DungeonPackets.SelectionRejected(DungeonHandler.SelectionErrorForReason(reason), 2), [0, code, 0, 2],
+                "区分次数、门票、疲劳和未核实原因并保留成员槽：" + reason);
         Reject<ArgumentOutOfRangeException>(() => DungeonPackets.SelectionRejected(DungeonSelectionError.DailyLimitDialog),
             "仅有客户端显示文本的分支不能自动假定其完整失败包体");
         Reject<ArgumentOutOfRangeException>(() => DungeonPackets.SelectionRejected(DungeonSelectionError.MemberFatigueOrClearCondition, 8),

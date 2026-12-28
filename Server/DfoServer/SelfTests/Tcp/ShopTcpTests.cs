@@ -100,9 +100,9 @@ internal static partial class ShopTcpTests
                 "auction invalid requests keep the real u16 failure envelope and do not mutate inventory or wallet");
             string beforeForbiddenSale = Snapshot();
             Sell(peer, 0, 177, 1);
-            peer.Expect(1, 22, [0, 1, 0]);
+            peer.Expect(1, 22, [0, 235, 0]);
             peer.Barrier();
-            That(Snapshot() == beforeForbiddenSale, "resource-forbidden sale preserves inventory, wallet and audit while the connection stays usable");
+            That(Snapshot() == beforeForbiddenSale, "resource-forbidden sale uses the verified cannot-sell code and preserves inventory, wallet and audit");
             // 前两笔对应现场满耐久拖鞋/腰带；期望值来自客户端原码，不从服务端计价函数反推。
             foreach (var (list, slot, received) in new (byte, short, int)[] { (0, 36, 25), (0, 27, 25), (0, 4, 30), (2, 0, 0) })
             {
@@ -192,7 +192,7 @@ internal static partial class ShopTcpTests
             peer.Expect(1, 267, [1, 3, 12, 0]);
             peer.Expect(0, 251, [1, 0, 3, 12, 0, 1]);
             Sell(peer, 3, 12, 1);
-            peer.Expect(1, 22, [0, 0xd6, 0]);
+            peer.Expect(1, 22, [0, 235, 0]);
             peer.Send(268, [3, 12, 0]);
             peer.Expect(1, 268, [1, 3, 12, 0, 0, 0, 0, 0]);
             peer.Expect(0, 252, [3, 12, 0]);
@@ -220,10 +220,10 @@ internal static partial class ShopTcpTests
             foreach (int count in new[] { 0, 90 })
             {
                 Sell(peer, 0, 358, count);
-                peer.Expect(1, 22, [0, 1, 0]);
+                peer.Expect(1, 22, [0, 235, 0]);
             }
             Sell(peer, 2, 358, 1);
-            peer.Expect(1, 22, [0, 0xd6, 0]);
+            peer.Expect(1, 22, [0, 235, 0]);
             peer.Barrier();
             That(Snapshot() == rejectedCubeSale, "rejected wallet sales preserve gold, cubes, revisions and audit");
             Sell(peer, 0, 358, 2);
@@ -305,7 +305,7 @@ internal static partial class ShopTcpTests
             foreach (byte list in new byte[] { 1, 3 })
             {
                 Sell(peer, list, 0, 1);
-                peer.Expect(1, 22, [0, 1, 0]);
+                peer.Expect(1, 22, [0, 235, 0]);
                 peer.Barrier();
                 That(Snapshot() == before, "背包与穿戴时装均拒绝出售，不改变金币、实例、详情或审计");
             }
@@ -372,7 +372,7 @@ internal static partial class ShopTcpTests
                 medalRoleId, medalId) is [[38L, 0L, 1L]], "勋章购买持久化到专用容器的一格单件实例");
             string paid = Snapshot();
             Buy(peer, medalId, 0, medalShop.Key, medalShop.Value.NpcId);
-            peer.Expect(1, 21, [0, 10, 0]);
+            peer.Expect(1, 21, [0, 1, 0]);
             peer.Barrier();
             That(Snapshot() == paid, "材料耗尽后的勋章购买不变更任何资产和审计");
         }
@@ -402,7 +402,7 @@ internal static partial class ShopTcpTests
                 That(Snapshot() == before, "实体与钱包出售金币超限均先失败ACK再仅一次信息窗，完整资产/revision/审计不变");
             }
             Sell(peer, 0, 358, 0);
-            peer.Expect(1, 22, [0, 1, 0]);
+            peer.Expect(1, 22, [0, 235, 0]);
             peer.Barrier();
             That(Snapshot() == before, "满金币时的非法钱包数量不是容量拒绝，不额外误报金币提示");
 

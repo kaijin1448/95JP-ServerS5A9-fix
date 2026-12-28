@@ -50,6 +50,35 @@ internal static class MileageShopTests
             Level = 1, Inventory = InventorySnapshot.Empty with { AccountWallet = AccountWallet.Empty with { Mileage = 20 } }
         };
         CashShopPurchaseRequest Request(int id = 2001, byte mode = 0) => new(0, [new(id, 255, 255)]) { CurrencyMode = mode };
+        CheckFailureAsync().GetAwaiter().GetResult();
+        async Task CheckFailureAsync()
+        {
+            using var fixture = new CharacterScoreNoticeTests.Fixture();
+            using var log = new Infrastructure.ServerLog("", fileEnabled: false);
+            await using var client = new PartyApplyToMemberTests.Peer(1, fixture.Owner, fixture.Session);
+            var commands = new Network.Protocol.GameCommandRegistry();
+            new Network.Handlers.Inventory.ShopHandler(null!, service, null!, log).Register(commands);
+            commands.Seal();
+            var before = fixture.Session.Selected;
+            foreach (var (commodity, count, open, text) in new (int, byte, bool, string?)[]
+            {
+                (2001, 1, true, "积分不足，无法购买该商品。"), (9999, 1, true, null),
+                (2001, 3, true, "该商品已达到购买上限。"), (2001, 1, false, "积分商城当前未开放。")
+            })
+            {
+                if (!open) events.Override(266, false);
+                client.Clear();
+                byte[] row = [0, 255, 255, .. BitConverter.GetBytes(commodity), 0, 0, 0, 0, 0, 0, 0, 0];
+                byte[] body = [0, 0, count, 0, .. Enumerable.Repeat(row, count).SelectMany(value => value)];
+                await commands.DispatchAsync(client.Context, new(1, 64, body));
+                await client.DrainAsync();
+                That(client.Frames is [(1, 64, [0, 0, 0]), ..] && fixture.Session.Selected == before &&
+                    (text is null ? client.Frames.Count == 1 : client.Frames is [_, (0, 502, var notice)] &&
+                        notice.SequenceEqual(Network.Builders.ServerNoticePackets.Chat(text))),
+                    $"商城{commodity}×{count} open={open} 先回安全失败包；只给明确原因补一次系统消息，不扣款");
+            }
+            events.Override(266, null);
+        }
         var permanent = service.Buy(role, Request(), out _);
         That(permanent is { Accepted: true, Plan.RequiredEvent: { } } &&
             permanent.Plan.RequiredEvent.Matches(events.Read(266).Schedule),

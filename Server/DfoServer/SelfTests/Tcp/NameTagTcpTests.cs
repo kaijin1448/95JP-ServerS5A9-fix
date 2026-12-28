@@ -81,7 +81,8 @@ internal static class NameTagTcpTests
             That(renewed == expiry + 7 * 86400, "同款第二次购买续7天，权威Actor字段立即更新");
             expiry = Purchase(peer, 100616, 2681314, 100);
             That(expiry < renewed, "换款回到新商品7天期限，不继承旧款剩余14天");
-            peer.Send(64, Request(100615)); peer.Expect(1, 64, [0, 0, 0]); peer.Barrier();
+            peer.Send(64, Request(100615)); peer.Expect(1, 64, [0, 0, 0]);
+            peer.Expect(0, 502, Network.Builders.ServerNoticePackets.Chat("商城支付余额不足，请检查所需货币。")); peer.Barrier();
         }
         await fixture.StopAsync();
         await fixture.StartAsync("restart");

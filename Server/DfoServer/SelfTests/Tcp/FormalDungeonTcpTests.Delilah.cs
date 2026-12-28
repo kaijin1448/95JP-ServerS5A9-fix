@@ -67,7 +67,7 @@ internal static partial class FormalDungeonTcpTests
 
         string before = fixture.Snapshot();
         peer.Send(21,Build(w => { w.Write(2600655);w.Write(checked((int)(cubes/20+1)));w.Write(1000);w.Write(1000); }));
-        peer.Expect(1,21,[0,10,0]);
+        peer.Expect(1,21,[0,1,0]);
         peer.Send(715,Build(w => w.Write(1000)));
         peer.Expect(1,715,[1,..new byte[16]]);
         peer.Barrier();

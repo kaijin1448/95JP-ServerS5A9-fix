@@ -36,6 +36,7 @@ internal sealed class ShopHandler(InventoryShopService shop, InventoryCashShopSe
 
     async Task<CommandResult> BuyCeraShop(GameConnectionContext context, Packet packet)
     {
+        var feedbackSnapshot = context.Session.ReadInventoryForSynchronization();
         CashShopPurchaseReceipt? receipt = null;
         PromotionPurchaseCommit? promotion = null;
         BattlePassCertificateCommit? certificate = null;
@@ -66,6 +67,18 @@ internal sealed class ShopHandler(InventoryShopService shop, InventoryCashShopSe
         if (!result.Accepted || receipt is null)
         {
             await context.Reply(CmdPacketType.BUY_CERASHOP_ITEM, CashShopPackets.Failure(), "cash_shop_buy_rejected");
+            // ACK64 的 0 已弹出通用失败窗，具体原因只补到系统聊天，不把领域码传给客户端。
+            string? reason = result.RejectReason switch
+            {
+                "cash_shop_payment_insufficient" => "商城支付余额不足，请检查所需货币。",
+                "mileage_insufficient" => "积分不足，无法购买该商品。",
+                "mileage_shop_closed" => "积分商城当前未开放。",
+                "cash_shop_purchase_limit" or "mileage_purchase_limit" => "该商品已达到购买上限。",
+                _ => null
+            };
+            if (reason is not null && feedbackSnapshot is not null)
+                await context.Notify(NotiPacketType.SERVER_NOTICE_MESSAGE, ServerNoticePackets.Chat(reason),
+                    "cash_shop_buy_reason", () => context.Session.CanPublishInventory(feedbackSnapshot));
             return CommandResult.Handled;
         }
         var committed = result.Receipt ?? throw new InvalidOperationException("商城购买缺少提交回执");

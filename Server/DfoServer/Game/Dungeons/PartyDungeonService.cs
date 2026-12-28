@@ -139,9 +139,10 @@ internal sealed partial class PartyDungeonService(PartyService parties, IPartyDu
         }
         var own = party?.Members.SingleOrDefault(m => ReferenceEquals(m.Actor.Session, caller));
         if (party is null || own is null || !parties.IsCurrent(party)) return new(19, [], []);
-        if (kickSlot is not null && (party.Leader != own.Slot || kickSlot == own.Slot)) return new(4, [], []);
+        if (kickSlot is not null && (party.Leader != own.Slot || kickSlot == own.Slot)) return new(8, [], []);
         var removed = kickSlot is { } slot ? party.Members.SingleOrDefault(m => m.Slot == slot) : own;
-        if (removed?.Actor.Session.PartyDungeon is not { } instance ||
+        if (removed is null) return new(4, [], []);
+        if (removed.Actor.Session.PartyDungeon is not { } instance ||
             !instance.Members.Contains(removed)) return new(19, [], []);
         var target = removed.Actor.Session;
         bool preserveRaidSquad = target.IsFormalRaidDungeon;

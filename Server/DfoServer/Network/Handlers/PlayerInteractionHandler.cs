@@ -60,11 +60,18 @@ internal sealed class PlayerInteractionHandler(PartyService parties, OnlineSessi
     async Task<CommandResult> InformationAsync(GameConnectionContext context, Packet request)
     {
         var (operation, settings) = PartyRequests.Information(request.Body);
+        var actor = context.Session.CaptureSocialActor();
         var result = parties.SetInformation(context.Session, operation, settings, context.BlocksTownActions);
         log.Write(result.Accepted ? "party_information_updated" : "party_rejected", new { Connection = context.Id,
             Operation = operation, settings.Capacity, settings.Dungeon, result.Error });
         if (!result.Accepted)
+        {
             await context.Reply(CmdPacketType.SET_PARTY_INFO, SocialPackets.Ack(result.Error), "party_information_rejected");
+            if (result.Error == (ushort)ClientPartySettingsError.Silent && actor is not null)
+                await context.Notify(NotiPacketType.SERVER_NOTICE_MESSAGE, ServerNoticePackets.Information(operation == 0
+                    ? "当前无法创建队伍，请检查队伍状态和设置。" : "当前无法修改队伍信息，请检查队伍状态和设置。"),
+                    "party_information_reason", actor.IsCurrent);
+        }
         else
             parties.Publish(result.Notices);
         return CommandResult.Handled;
@@ -145,11 +152,18 @@ internal sealed class PlayerInteractionHandler(PartyService parties, OnlineSessi
     async Task<CommandResult> TransferLeaderAsync(GameConnectionContext context, Packet request)
     {
         byte slot = PartyRequests.Leader(request.Body);
+        var actor = context.Session.CaptureSocialActor();
         var result = parties.TransferLeader(context.Session, slot, context.BlocksTownActions);
         log.Write(result.Accepted ? "party_leader_changed" : "party_rejected", new { Connection = context.Id,
             request.Opcode, TargetSlot = slot, result.Error });
         // ACK121成功分支已确认；失败提示的业务含义尚未确认，不借用其它命令错误码。
-        if (!result.Accepted) return CommandResult.Handled;
+        if (!result.Accepted)
+        {
+            if (actor is not null)
+                await context.Notify(NotiPacketType.SERVER_NOTICE_MESSAGE,
+                    ServerNoticePackets.Information("无法委任队长，请检查队长权限和队员状态。"), "party_leader_rejected", actor.IsCurrent);
+            return CommandResult.Handled;
+        }
         var replied = context.Reply(CmdPacketType.CHANGE_HOST, [1], "party_leader_result");
         parties.Publish(result.Notices);
         await replied;
@@ -193,13 +207,22 @@ internal sealed class PlayerInteractionHandler(PartyService parties, OnlineSessi
             else await context.Reply(CmdPacketType.LEAVE_PARTY, SocialPackets.Ack(19), "pvp_training_leave_rejected");
             return CommandResult.Handled;
         }
+        var actor = kick ? context.Session.CaptureSocialActor() : null;
+        async Task ReplyLeave(ushort error, string action)
+        {
+            await context.Reply((CmdPacketType)request.Opcode, SocialPackets.Ack(error), action);
+            if (actor is null || error is not (4 or 8)) return;
+            await context.Notify(NotiPacketType.SERVER_NOTICE_MESSAGE,
+                ServerNoticePackets.Information(error == (ushort)ClientPartyKickError.PermissionDiagnostic
+                    ? "只有队长可以移除其他队员。" : "该位置没有队员。"), "party_kick_reason", actor.IsCurrent);
+        }
         if (context.Session.PartyDungeon is { } instance && partyDungeons is not null)
         {
             using var peers = await PartyDungeonProjection.AcquirePeersAsync(context, instance.Members);
             var departure = partyDungeons.Depart(context.Session, kick ? request.Body[0] : null);
             log.Write(departure.Error == 0 ? "party_left" : "party_rejected", new { Connection = context.Id,
                 request.Opcode, departure.Error, Instance = instance.Id, KickSlot = kick ? (byte?)request.Body[0] : null });
-            try { await context.Reply((CmdPacketType)request.Opcode, SocialPackets.Ack(departure.Error), "party_leave_result"); }
+            try { await ReplyLeave(departure.Error, "party_leave_result"); }
             finally
             {
                 await PartyDungeonProjection.PublishAsync(departure.DungeonNotices.Where(n => n.Kind != PartyDungeonNoticeKind.Departure));
@@ -216,7 +239,7 @@ internal sealed class PlayerInteractionHandler(PartyService parties, OnlineSessi
             var (error, notices, squadChange) = raids.LeaveRaidSquad(context, kick ? request.Body[0] : null, context.BlocksTownActions);
             log.Write(error == 0 ? (kick ? "party_kicked" : "party_left") : "party_rejected", new { Connection = context.Id,
                 request.Opcode, RaidSquadLeave = true, RaidSeat = "kept", Error = error, KickSlot = kick ? (byte?)request.Body[0] : null });
-            var squadReplied = context.Reply((CmdPacketType)request.Opcode, SocialPackets.Ack(error), "raid_squad_leave");
+            var squadReplied = ReplyLeave(error, "raid_squad_leave");
             // 顺序：ACK → 普通队伍名册(NOTI9) → 攻坚队名册(591)。先发团本名册会让客户端按旧队伍重画一次队伍面板。
             parties.Publish(notices);
             if (squadChange is not null) raids.PublishSquad(squadChange);
@@ -226,7 +249,7 @@ internal sealed class PlayerInteractionHandler(PartyService parties, OnlineSessi
         var result = parties.Leave(context.Session, kick ? request.Body[0] : null, context.BlocksTownActions);
         log.Write(result.Accepted ? "party_left" : "party_rejected", new { Connection = context.Id, request.Opcode, result.Error });
         // 魔界大战开战记录绑定队伍快照与选角代次：退队后 CurrentParty 不再等于记录里的快照，开战自动失效。
-        var replied = context.Reply((CmdPacketType)request.Opcode, SocialPackets.Ack(result.Error), "party_leave_result");
+        var replied = ReplyLeave(result.Error, "party_leave_result");
         parties.Publish(result.Notices);
         await replied;
         return CommandResult.Handled;

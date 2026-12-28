@@ -51,14 +51,15 @@ internal sealed partial class DungeonHandler(ServerLog log, DungeonCatalog dunge
     // EntryCost 统一返回 exhausted 原因，日/周及账号/角色账本都不能退化为静默 ACK。
     internal static DungeonSelectionError SelectionErrorForReason(string? entryReason, bool party = false) =>
         entryReason == "practice-entry-limit" ? DungeonSelectionError.MemberEntryLimit :
-        entryReason is "dungeon-incount-exhausted" or "dungeon-account-incount-exhausted"
+        entryReason is "dungeon-incount-exhausted" or "dungeon-account-incount-exhausted" or "evildom-war-incount-exhausted" or
+            "dimension-daily-exhausted" or "dazzlement-daily-entry-exhausted" or "grief-tower-account-quota-exhausted"
             ? DungeonSelectionError.DungeonLimitOrStorageReward
-            : entryReason == "fatigue-exhausted" || entryReason?.StartsWith("start-fatigue-insufficient:", StringComparison.Ordinal) == true
+            : entryReason is "fatigue-exhausted" or "evildom-war-fatigue-required" || entryReason?.StartsWith("start-fatigue-insufficient:", StringComparison.Ordinal) == true
                 ? DungeonSelectionError.MemberFatigueOrClearCondition
                 : entryReason?.StartsWith("entry-item-required:", StringComparison.Ordinal) == true ||
                   entryReason?.StartsWith("dungeon-required-item:", StringComparison.Ordinal) == true ||
                   entryReason?.StartsWith("channel-town-required-item:", StringComparison.Ordinal) == true ||
-                  entryReason == "ancient-required-items-insufficient"
+                  entryReason is "ancient-required-items-insufficient" or "grief-tower-invitation-required"
                     ? party ? DungeonSelectionError.GroupMaterials : DungeonSelectionError.RequiredMaterials
                     : DungeonSelectionError.Silent;
 

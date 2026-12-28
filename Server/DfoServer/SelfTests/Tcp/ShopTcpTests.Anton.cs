@@ -58,9 +58,9 @@ internal static partial class ShopTcpTests
             CheckCommitted();
             string paid = State();
             Buy(peer, item, 1, shop, npc);
-            peer.Expect(1, 21, [0, 10, 0]);
+            peer.Expect(1, 21, [0, 1, 0]);
             peer.Barrier();
-            That(State() == paid, "仅余四个灵魂碎片时拒绝再次兑换，全部资产、额度和审计原样保留");
+            That(State() == paid, "仅余四个灵魂碎片时以购买条件不满足拒绝再次兑换，全部资产、额度和审计原样保留");
         }
         using (var peer = Open(fixture))
         {

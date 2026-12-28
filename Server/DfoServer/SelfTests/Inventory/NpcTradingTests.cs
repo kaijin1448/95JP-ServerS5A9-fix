@@ -127,8 +127,8 @@ internal static class NpcTradingTests
         That(bought.Accepted && bought.Plan!.After.Items is [{ Core.ItemId: Pentagram, Core.Count: 1 }],
             "five time stones exchange for one pentagram coin and consume the whole stack");
         current = current with { Inventory = new([new(0, Bag(121), Core(Stone, 9))], Gold: 1_000) };
-        That(shop.Buy(current, new(Refined, 1, -1, Pumpkin), out _, clock.GetUtcNow()) is { Accepted: false, Error: 10 } &&
-            current.Inventory.Find(Bag(121))!.Core.Count == 9, "short exchange never consumes part of the material");
+        That(shop.Buy(current, new(Refined, 1, -1, Pumpkin), out _, clock.GetUtcNow()) is { Accepted: false, Error: 1 } &&
+            current.Inventory.Find(Bag(121))!.Core.Count == 9, "short exchange reports unmet conditions, not insufficient gold");
         That(shop.Buy(current, new(Pentagram, 1, -1, Jonathan), out _, clock.GetUtcNow()) is { Accepted: false, Error: 17 },
             "merchant without the item in its roster cannot sell it");
 
@@ -190,7 +190,7 @@ internal static class NpcTradingTests
                 ShopPurchases = [new(0, Stone, true, true, today, 79)]
             }
         };
-        That(shop.Sell(current, new(Bag(121), 2, Pumpkin, 2, 0)) is { Accepted: false, Error: 0x85, Plan: null } &&
+        That(shop.Sell(current, new(Bag(121), 2, Pumpkin, 2, 0)) is { Accepted: false, Error: 235, Plan: null } &&
             current.Inventory.Find(Bag(121))!.Core.Count == 2,
             "daily sale limit rejects the whole sale without deleting items");
         sold = shop.Sell(current, new(Bag(121), 1, Pumpkin, 2, 0));
@@ -224,7 +224,7 @@ internal static class NpcTradingTests
                 Level = 85,
                 Inventory = new([new(0, Bag(121), Core(Stone, 1))], Gold: 0)
             });
-            That(shop.Sell(sibling, new(Bag(121), 1, Pumpkin, 2, 0)) is { Accepted: false, Error: 0x85 },
+            That(shop.Sell(sibling, new(Bag(121), 1, Pumpkin, 2, 0)) is { Accepted: false, Error: 235 },
                 "account daily sale limit is shared by every character");
             clock.Advance(TimeSpan.FromSeconds(1));
             var nextDay = shop.Sell(sibling, new(Bag(121), 1, Pumpkin, 2, 0));

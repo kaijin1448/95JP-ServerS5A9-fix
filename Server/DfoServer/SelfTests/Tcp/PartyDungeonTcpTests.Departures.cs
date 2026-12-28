@@ -63,7 +63,9 @@ internal static partial class PartyDungeonTcpTests
             map = retry[1].Single(p => p is { Kind: 0, Opcode: 29 }).Body; LoadActive();
 
             peers[2].Send(14, [1]); var refused = group.All(peers[2]);
-            That(refused[2].Any(p => p is { Kind: 1, Opcode: 14, Body: [0, 4, 0] }), "普通队员不能踢队长");
+            That(refused[2].Any(p => p is { Kind: 1, Opcode: 14, Body: [0, 8, 0] }) &&
+                refused[2].Single(p => p is { Kind: 0, Opcode: 502 }).Body.SequenceEqual(
+                    Network.Builders.ServerNoticePackets.Information("只有队长可以移除其他队员。")), "普通队员不能踢队长");
             That(refused.All(rows => rows.All(p => p is not { Kind: 0, Opcode: 10 })), "拒绝踢人不发布强制退队通知");
             peers[1].Send(14, [2]); var kicked = group.All(peers[1]);
             CheckRemoved(kicked[2], null);

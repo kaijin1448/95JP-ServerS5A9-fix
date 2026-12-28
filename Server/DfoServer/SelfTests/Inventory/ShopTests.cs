@@ -76,8 +76,8 @@ internal static class ShopTests
             foreach (int id in new[] { 4237, 4238, 4240, 4277, 4275 })
             {
                 var forbidden = current with { Inventory = new([new(1001, Bag(177), InventoryRewardGrantService.Create(catalog.Get(id), 2))], Gold: 1000) };
-                That(!itemResources.Shops.CanSell(id) && shop.Sell(forbidden, new(Bag(177), 1, 1, 2, 0)) is { Accepted: false, Error: 1, Plan: null },
-                    "resource restriction rejects a real quest material without deleting it " + id);
+                That(!itemResources.Shops.CanSell(id) && shop.Sell(forbidden, new(Bag(177), 1, 1, 2, 0)) is { Accepted: false, Error: 235, Plan: null },
+                    "resource restriction rejects a real quest material with the verified cannot-sell code " + id);
             }
             foreach (var (id, kind, slot, count, remaining, price) in new (int, ItemKind, short, int, int, int)[]
             {
@@ -95,7 +95,7 @@ internal static class ShopTests
                     sale.Plan.After.Items.All(saved => saved.Uid == item.Uid && saved.Core.ItemId == id),
                     "generic entity sale preserves surviving UID and does not open sold packages " + id);
                 That(shop.Sell(source with { Inventory = source.Inventory with { Items = [item with { Core = item.Core with { EquipmentLockId = 2 } }] } }, request)
-                    is { Accepted: false, Error: 0xd6, Plan: null }, "generic sale keeps the real safety lock " + id);
+                    is { Accepted: false, Error: 235, Plan: null }, "locked sale uses ACK22's verified cannot-sell branch " + id);
                 That(shop.Sell(source with { Inventory = source.Inventory with { Items = [item with { Core = item.Core with { ExpireTime = 1 } }] } }, request)
                     is { Accepted: false, Plan: null }, "generic sale rejects expired source instances " + id);
             }
@@ -105,6 +105,8 @@ internal static class ShopTests
             That(ItemShopPrice.Parse(new("[value]\n2147483647"), true, int.MaxValue).GetSellGold(1, 1) == int.MaxValue,
                 "large equipment price cannot wrap into a cheap sale");
             VerifyMedalPurchases(current, itemResources, shop, items);
+            var shortGold = shop.Buy(current with { Inventory = current.Inventory with { Gold = 9 } }, new(3175, 1, 2, 1), out var unpaid);
+            Bytes(ShopPackets.Bought(shortGold, unpaid), [0, 10, 0], "金币确实不足继续回10，不与兑换材料混用");
             var bought = shop.Buy(current, new(3175, 10, 2, 1), out var receipt);
             var ack = ShopPackets.Bought(bought, receipt);
             That(ack.Length == 141 && ack[0] == 1 && I32(ack, 1) == 999900 && I32(ack, 19) == 3175 && I32(ack, 23) == 10 && ack[140] == 0,
@@ -179,7 +181,7 @@ internal static class ShopTests
             That(current.Inventory.Find(Bag(3)) is { Uid: var savedUid, Core.Value: 12 } && savedUid == uid, "quickbar sale retains unsold instance");
             var locked = current.Inventory.Find(Bag(3))!;
             var lockedCharacter = current with { Inventory = current.Inventory with { Items = current.Inventory.Items.Replace(locked, locked with { Core = locked.Core with { EquipmentLockId = 2 } }) } };
-            That(shop.Sell(lockedCharacter, sell) is { Accepted: false, Error: 0xd6, RejectReason: null }, "safety locked source rejected without a gold-cap reason");
+            That(shop.Sell(lockedCharacter, sell) is { Accepted: false, Error: 235, RejectReason: null }, "locked source rejected with cannot-sell, not a gold-cap reason");
             var sorted = current with { Inventory = current.Inventory with { Items = current.Inventory.Items.Replace(locked, locked with { Core = locked.Core with { SortLockFlag = 1 } }) } };
             That(shop.Sell(sorted, sell).Accepted, "sorting lock does not invent sell restriction");
             foreach (int count in new[] { -1, 0, 99 })
@@ -411,8 +413,8 @@ internal static class ShopTests
                     "非法勋章数量仍拒绝且不产生扣费计划 " + offer.ItemId);
             if (!template.ShopPrice.Materials.IsEmpty)
                 That(shop.Buy(source with { Inventory = InventorySnapshot.Empty with { Gold = 1_000_000 } }, offer, out var receipt)
-                    is { Accepted: false, Error: 10, Plan: null } && receipt is null,
-                    "零数量勋章购买仍必须足额支付兑换材料 " + offer.ItemId);
+                    is { Accepted: false, Error: 1, Plan: null } && receipt is null,
+                    "零数量勋章购买材料不足时回购买条件不满足，不误报金币不足 " + offer.ItemId);
         }
         Console.WriteLine($"PASS {offers.Length} medal shop offers (zero/one/multiple count, invalid count and payment)");
     }

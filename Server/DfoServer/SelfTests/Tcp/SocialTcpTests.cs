@@ -349,8 +349,12 @@ internal static class SocialTcpTests
             }
         }
         Transfer(alpha, 1);
-        alpha.Send(121, [1]); alpha.Barrier(); beta.Barrier();
-        alpha.Send(14, [1]); alpha.Expect(1, 14, [0, 4, 0]); alpha.Barrier(); beta.Barrier();
+        alpha.Send(121, [1]);
+        alpha.Expect(0, 502, Network.Builders.ServerNoticePackets.Information("无法委任队长，请检查队长权限和队员状态。"));
+        alpha.Barrier(); beta.Barrier();
+        alpha.Send(14, [1]); alpha.Expect(1, 14, [0, 8, 0]);
+        alpha.Expect(0, 502, Network.Builders.ServerNoticePackets.Information("只有队长可以移除其他队员。"));
+        alpha.Barrier(); beta.Barrier();
         Transfer(beta, 0);
         beta.Send(2, Convert.FromHexString("051A19ACF81A19ACF800F5000200000C000000303065303163356130343163"));
         foreach (var peer in new[] { alpha, beta })
@@ -446,6 +450,7 @@ internal static class SocialTcpTests
         }
         observer.Send(12, Convert.FromHexString("010504000000000500000000000007"));
         observer.Expect(1, 12, [0, 21, 0]);
+        observer.Expect(0, 502, Network.Builders.ServerNoticePackets.Information("当前无法修改队伍信息，请检查队伍状态和设置。"));
         leader.Send(12, Build(w => { w.Write((byte)1); w.Write((byte)0); WriteName(w, "一起冒险");
             w.Write((byte)3); w.Write(1234u); w.Write((byte)2); w.Write((ushort)0); w.Write((byte)0);
             w.Write((byte)0); w.Write((ushort)0); w.Write((byte)7); }));

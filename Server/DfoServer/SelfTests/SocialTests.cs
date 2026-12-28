@@ -100,6 +100,8 @@ internal static class SocialTests
             var online = new OnlineSessionDirectory(); online.Register(a, sa); online.Register(b, sb);
             NamedChatMessage? received = null;
             sb.ChatNoticeArrived = notice => received = notice.Named;
+            That(new PartyService(repo, inviteAntiEvil: _ => 0).Invite(sa, sb, 42) is { Error: 19, Notices.Length: 0 },
+                "黑名单拒绝组队不误报在线目标已退出游戏");
             var named = new NamedWhisperService(online, repo);
             var send = new ChatSend(36, 1, 0, 2, "hi") { TargetName = "SocialB" };
             That(named.Send(sa, send).Rejection == "blacklisted" && received is null, "被拉黑者1对1消息不投递");
@@ -293,7 +295,21 @@ internal static class SocialTests
             Reject<InvalidOperationException>(() => a.Execute(() => AccountOwners.Lease.ExecuteTogether(a, b, () => true)),
                 "不能在单账号锁内升级为双账号锁");
             // 冒险团好友与黑名单互斥：账号好友不能直接拉黑（官方要求先解除冒险团好友关系）。
-            That(!repo.ChangeCharacterLink(other, "SocialA", true, false, "", now).Accepted &&
+            VerifyFriendBlockAsync().GetAwaiter().GetResult();
+            async Task VerifyFriendBlockAsync()
+            {
+                using var log = new Infrastructure.ServerLog(root, fileEnabled: false);
+                await using var client = new PartyApplyToMemberTests.Peer(1, b, sb);
+                var commands = new Network.Protocol.GameCommandRegistry();
+                new Network.Handlers.SocialHandler(repo, socialService, online, log).Register(commands);
+                commands.Seal();
+                await commands.DispatchAsync(client.Context, new(1, 118, [7, 0, 0, 0, .. "SocialA"u8, 0, 0, 0, 0, 0]));
+                await client.DrainAsync();
+                That(client.Frames is [(1, 118, [0, 235, 0]), (0, 502, var message)] &&
+                    message.SequenceEqual(ServerNoticePackets.Information("请先解除冒险团好友关系，再将该角色加入黑名单。")),
+                    "冒险团好友拉黑失败保留ACK118，仅向申请人补一次解除好友提示");
+            }
+            That(repo.ChangeCharacterLink(other, "SocialA", true, false, "", now).Error == 235 &&
                 repo.LoadCharacter(a, 0).BlacklistCount == 0,
                 "冒险团好友不能直接拉黑，必须先解除冒险团好友关系");
             repo.Delete(b, repo.LoadDeletionTarget(b, 0));

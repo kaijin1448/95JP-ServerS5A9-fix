@@ -1,5 +1,6 @@
 using DfoServer.Game.Accounts;
 using DfoServer.Game.Guild;
+using DfoServer.Game.Mailbox;
 using DfoServer.Game.Session;
 using DfoServer.Infrastructure;
 using DfoServer.Network.Builders;
@@ -27,7 +28,8 @@ namespace DfoServer.Network.Handlers;
 /// <see cref="GuildPermitDelivery"/> 补投；接受时创建者已离线则用离线账号租约提交建会。
 /// </summary>
 internal sealed class GuildHandler(GuildDirectory directory, GuildPermitRegistry permits, OnlineSessionDirectory online,
-    AccountOwners owners, ServerLog log, GuildProjection projection, GuildInvitations? invitations = null) : IGameCommandModule
+    AccountOwners owners, ServerLog log, GuildProjection projection, GuildInvitations? invitations = null,
+    IMailboxStore? mailbox = null) : IGameCommandModule
 {
     /// <summary>
     /// 申请有效期。客户端在被邀请方窗口停留 60 秒后**自动发拒绝**（`cmp eax,0xEA60`），而顺序模式下
@@ -227,7 +229,10 @@ internal sealed class GuildHandler(GuildDirectory directory, GuildPermitRegistry
         var permit = invitee is null ? null : permits.Take(invitee.Id, now);
         if (permit is null || invitee is null)
         {
-            await Reject(context, CmdPacketType.REPLY_GUILD_CREATE_PERMIT, PermitMissing, "guild_permit_missing", 0);
+            // 没有可用的申请：仍要回 34 复位被邀请方窗口，具体说明走 502，避免再叠一条码表文案。
+            await Reject(context, CmdPacketType.REPLY_GUILD_CREATE_PERMIT, CreateFailed, "guild_permit_missing", 0);
+            if (invitee is not null)
+                await InviteeNotice(context, invitee.Id, "建会邀请已过期，请让创建者重新发起认证。", "guild_permit_missing");
             return CommandResult.Handled;
         }
         var creator = online.Find(permit.InitiatorAccount);
@@ -243,8 +248,9 @@ internal sealed class GuildHandler(GuildDirectory directory, GuildPermitRegistry
         {
             if (creator is not null)
                 await Publish(creator, GuildPermitOutcome.Rejected(permit.InitiatorCharacterId, GuildCreateError.AlreadyInGuild));
-            await Reject(context, CmdPacketType.REPLY_GUILD_CREATE_PERMIT, ReplyAlreadyInGuild, "guild_permit_invitee_in_guild",
+            await Reject(context, CmdPacketType.REPLY_GUILD_CREATE_PERMIT, CreateFailed, "guild_permit_invitee_in_guild",
                 permit.InitiatorCharacterId);
+            await InviteeNotice(context, invitee.Id, "该角色已经在公会中，无法作为创建成员。", "guild_permit_invitee_in_guild");
             return CommandResult.Handled;
         }
         var outcome = creator?.ResolveGuildPermit(directory, permit, now);
@@ -258,14 +264,23 @@ internal sealed class GuildHandler(GuildDirectory directory, GuildPermitRegistry
         if (outcome is null)
         {
             // 创建者账号仍被在线连接持有：不抢线、不建会、不动任何人的钱，被邀请方按「找不到指定玩家」答复。
-            await Reject(context, CmdPacketType.REPLY_GUILD_CREATE_PERMIT, PlayerMissing, "guild_permit_creator_online",
+            await Reject(context, CmdPacketType.REPLY_GUILD_CREATE_PERMIT, CreateFailed, "guild_permit_creator_online",
                 permit.InitiatorCharacterId);
+            await InviteeNotice(context, invitee.Id, "创建者的账号正在线上，请稍后再试。", "guild_permit_creator_online");
             return CommandResult.Handled;
         }
         // 先答被邀请方（自己连接的写队列），再把结果发到创建者连接：创建者的慢连接不拖住这一侧。
-        // 在线创建者的提交失败沿用表外的 34（被邀请方无文案可弹）；离线提交失败用 103 如实报「无法完成」。
+        // 被邀请方失败统一用码表外的 34 复位窗口（不弹码表文案），只由随后一条 502 说明真实原因；
+        // 创建者离线时同一原因另发系统邮件。
         await context.Reply(CmdPacketType.REPLY_GUILD_CREATE_PERMIT,
-            outcome.Flag == 1 ? Available : Error(offline ? PermitMissing : CreateFailed), "guild_permit_reply");
+            outcome.Flag == 1 ? Available : Error(CreateFailed), "guild_permit_reply");
+        if (outcome.Flag != 1)
+        {
+            string reason = GuildPermitOutcome.FailureText(outcome.Error) ?? "建会失败，请稍后重试。";
+            await InviteeNotice(context, invitee.Id, reason, "guild_permit_reply");
+            if (creator is null)
+                DeliverCreatorFailure(permit, reason, now);
+        }
         if (outcome.Flag == 1 && directory.Membership(invitee.Id) is { } membership &&
             context.Session.InstallGuildMembership(invitee.Id, membership) is { } receipt)
             await projection.JoinedAsync(context, receipt);
@@ -348,9 +363,31 @@ internal sealed class GuildHandler(GuildDirectory directory, GuildPermitRegistry
             remember(creator.Id, text, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
     }
 
-    async Task Reject(GameConnectionContext context, CmdPacketType opcode, ushort code, string action, ushort initiator,
-        string? notice = null)
+    /// <summary>被邀请方失败时的具体说明：0x2E6 的码表里没有这些原因的文案，统一用 502 补。</summary>
+    static Task InviteeNotice(GameConnectionContext context, ushort inviteeId, string text, string action) =>
+        context.NotifyNotice(ServerNoticeDisplay.Information, text, action + "_notice",
+            () => context.Session.Ready && context.Session.Selected?.Id == inviteeId);
+
+    /// <summary>
+    /// 创建者离线时的提交失败没有连接可发 502：同样一句原因改发系统邮件，他下次上线打开邮箱就能看到。
+    /// 邮件只按角色 id 命中本人时投递，名称对不上也不猜。
+    /// </summary>
+    void DeliverCreatorFailure(GuildPermit permit, string reason, long now)
     {
+        if (mailbox is null || permit.InitiatorName.Length == 0)
+            return;
+        var recipient = mailbox.FindMailRecipient(permit.InitiatorName);
+        if (recipient is null || recipient.Id != permit.InitiatorCharacterId)
+            return;
+        var result = mailbox.DeliverMail(new MailboxDelivery(
+            FormattableString.Invariant($"guild_permit_fail:{permit.InviteeCharacterId}:{permit.InitiatorCharacterId}:{now}"),
+            recipient, "公会", "建会失败：" + reason, 0, [], now));
+        log.Write("guild_permit", new { Result = "creator_failure_mail", Initiator = permit.InitiatorCharacterId,
+            Invitee = permit.InviteeCharacterId, Error = result.Error.ToString() });
+    }
+
+    async Task Reject(GameConnectionContext context, CmdPacketType opcode, ushort code, string action, ushort initiator,
+        string? notice = null)    {
         if (opcode == CmdPacketType.REQUEST_GUILD_CREATE_PERMIT && notice is not null)
         {
             // 0x2E5 必须回失败才能复位按钮；已有具体说明时，不再触发客户端的默认弹窗。

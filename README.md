@@ -25,7 +25,7 @@
 
 ## 简介
 
-当前版本：**v1.0.8**（服务端程序集版本由 `Server/DfoServer/DfoServer.csproj` 的 `<Version>` 统一注入）。
+当前版本：**v1.0.9**（服务端程序集版本由 `Server/DfoServer/DfoServer.csproj` 的 `<Version>` 统一注入）。
 
 源码包含完整服务端、内置自测、PVF 解析库和架构检查工具。源码采用 **C# / .NET 10**，数据库使用 **SQLite**。
 
@@ -78,21 +78,21 @@ dotnet run --project Tools/ArchitectureCheck/ArchitectureCheck.csproj -c Release
 
 ### 需要另外准备的资源
 
-源码包不包含玩家存档、生产数据库、生产连接配置、日志、证书、管理令牌、游戏客户端和 `Script.pvf`。运行游戏服务或资源回归时，需要团队自行提供匹配版本的 PVF，并记录其 SHA256 以便在同一资源版本上复现：
+源码包不包含玩家存档、生产数据库、生产连接配置、日志、证书、管理令牌、游戏客户端和 `Script.pvf`。运行游戏服务或资源回归时，需要团队自行提供匹配版本的 PVF，将 `PVF` 环境变量设为该文件的完整路径，并记录其 SHA256 以便在同一资源版本上复现：
 
 ```powershell
-Get-FileHash 'D:\game-resources\Script.pvf' -Algorithm SHA256
+Get-FileHash -LiteralPath $env:PVF -Algorithm SHA256
 ```
 
 可选 `DisplayCompat.world.json` 是显示几何资源，本包也未携带；需要匹配客户端几何效果时单独提供。未提供时服务端使用空覆盖，不能声称与现有客户端几何配置相同。协议运行端口及客户端版本也需匹配。
 
 ### 启动示例
 
-下面以 Windows PowerShell 为例，使用回环地址、独立端口和全新存档目录启动。先将 PVF 路径改成你本机已有文件的路径。服务端的相对资源路径以程序集目录解析，因此示例一律传绝对路径。
+下面以 Windows PowerShell 为例，使用回环地址、独立端口和全新存档目录启动。先设置上述 `PVF` 环境变量。服务端的相对资源路径以程序集目录解析，因此示例一律传绝对路径。
 
 ```powershell
 $root = (Get-Location).Path
-$pvf = (Resolve-Path 'D:\game-resources\Script.pvf').Path
+$pvf = (Resolve-Path -LiteralPath $env:PVF).Path
 $run = Join-Path $root ('runtime\' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 New-Item -ItemType Directory -Path $run -ErrorAction Stop | Out-Null
 $dll = Join-Path $root 'Server\DfoServer\bin\Release\net10.0\DfoServer.dll'

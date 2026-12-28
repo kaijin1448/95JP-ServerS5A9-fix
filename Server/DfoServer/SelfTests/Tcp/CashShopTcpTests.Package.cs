@@ -59,7 +59,8 @@ internal static partial class CashShopTcpTests
             MileageAfter(peer, fixture, mileage);
             peer.Barrier();
             before = PurchaseSnapshot(fixture);
-            peer.Send(64, body); peer.Expect(1, 64, [0, 0, 0]); peer.Barrier();
+            peer.Send(64, body); peer.Expect(1, 64, [0, 0, 0]);
+            peer.Expect(0, 502, Network.Builders.ServerNoticePackets.Chat("商城支付余额不足，请检查所需货币。")); peer.Barrier();
             That(before == PurchaseSnapshot(fixture), "余额耗尽后的重复Fate购买不再发货或推进审计");
         }
         await fixture.StopAsync();

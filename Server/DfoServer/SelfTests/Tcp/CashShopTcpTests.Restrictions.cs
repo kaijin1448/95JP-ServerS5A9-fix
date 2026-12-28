@@ -51,6 +51,7 @@ internal static partial class CashShopTcpTests
             peer.Send(64, Build(w => { w.Write((byte)0); w.Write((byte)0); w.Write((byte)1);
                 w.Write(0); w.Write(105520); w.Write(0); w.Write(0); }));
             Bytes(peer.Expect(1, 64).Body, [0, 0, 0], "额度耗尽后拒绝第三次购买");
+            peer.Expect(0, 502, Network.Builders.ServerNoticePackets.Chat("该商品已达到购买上限。"));
             peer.Barrier();
         }
         using (var restored = Open(fixture))

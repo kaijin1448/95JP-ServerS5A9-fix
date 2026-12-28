@@ -53,11 +53,11 @@ internal static class MaterialExchangeTcpTests
             That(U16(delta, 1) == 4, "mixed material purchase includes wallet total after ACK");
             string before = Snapshot();
             Buy(peer, 101000783, 1, 247, 486);
-            peer.Expect(1, 21, [0, 10, 0]);
+            peer.Expect(1, 21, [0, 1, 0]);
             Buy(peer, 10099377, 3, 5, 5);
-            peer.Expect(1, 21, [0, 10, 0]);
+            peer.Expect(1, 21, [0, 1, 0]);
             peer.Barrier();
-            That(before == Snapshot(), "insufficient repeated multi-material requests neither debit nor grant");
+            That(before == Snapshot(), "insufficient repeated multi-material requests report unmet conditions and neither debit nor grant");
         }
         using (var owner = owners.Acquire(fixture.Options.DevelopmentAccount, () => { }))
         {
@@ -103,7 +103,7 @@ internal static class MaterialExchangeTcpTests
             Entry(packets[4].Body, 3, 10305616, 1, full: true);
             Entry(packets[4].Body, 11, 101000783, 999999998, full: true);
             Buy(peer, 101000783, 1, 247, 486);
-            peer.Expect(1, 21, [0, 10, 0]);
+            peer.Expect(1, 21, [0, 1, 0]);
             peer.Barrier();
         }
         await fixture.StopAsync();
