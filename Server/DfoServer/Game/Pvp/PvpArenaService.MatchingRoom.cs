@@ -16,6 +16,7 @@ internal sealed partial class PvpArenaService
     public PvpMatchingRoomEntry? PrepareOrdinaryMatching(PvpMatchingLoadView expected, ushort map, DateTimeOffset now)
     {
         if (!catalog.IsMapIndex(map) || expected.Members.Length != 2) return null;
+        map = catalog.BattleMap(map);
         var load = expected.Members[0].Load;
         if (load is null || load.Id != expected.Id) return null;
         try
@@ -119,13 +120,15 @@ internal sealed partial class PvpArenaService
     public PvpArenaNotice[] CancelMatchingRoom(PvpArenaRoom room, DateTimeOffset now, bool expiredOnly = false)
     {
         PvpMatchingLoad load;
-        bool preloading;
+        bool notifyCancellation;
         lock (gate)
         {
-            if (!Registered(room) || room.MatchingLoad is not { } current || room.Match is not null ||
+            if (!Registered(room) || room.MatchingLoad is not { } current ||
+                room.Match is not null && !room.HasCancelledOrdinaryMatching ||
                 expiredOnly && (current.Phase != PvpMatchingLoadPhase.Loading || now < current.Deadline) ||
                 current.Phase == PvpMatchingLoadPhase.Cancelled) return [];
-            preloading = current.Phase is PvpMatchingLoadPhase.Loading or PvpMatchingLoadPhase.Ready;
+            notifyCancellation = room.HasCancelledOrdinaryMatching ||
+                current.Phase is PvpMatchingLoadPhase.Loading or PvpMatchingLoadPhase.Ready;
             current.Cancel();
             load = current;
         }
@@ -152,6 +155,6 @@ internal sealed partial class PvpArenaService
             }
             if (!removed) lock (gate) Remove(member, null);
         }
-        return departures.Select(notice => preloading ? notice with { Kind = PvpArenaNoticeKind.MatchingCancelled } : notice).ToArray();
+        return departures.Select(notice => notifyCancellation ? notice with { Kind = PvpArenaNoticeKind.MatchingCancelled } : notice).ToArray();
     }
 }

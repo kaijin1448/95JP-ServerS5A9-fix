@@ -33,6 +33,7 @@ internal sealed record DungeonEntryPlan(
     public bool IsHellLegend { get; init; }
     public bool IsCosmo { get; init; }
     public int? BasisLevel { get; init; }
+    public bool IsCrackOfDimension { get; init; }
     // 入场冻结的推荐资格不是完成事实；任务仍等待本Run终末与原接取身份。
     public bool RecommendedQuestClear { get; init; }
     // 通关取物按本人入场等级判断，不使用任务入场无条件算推荐的冒险团口径。
@@ -761,6 +762,7 @@ internal sealed record DungeonEntryPlan(
                 ? DungeonRandomizedObjectSelection.Create(planMaze.RandomizedObjectGroups, draw) : null,
             LostLand = lostLandAdmission,
             BasisLevel = definition.BasisLevel,
+            IsCrackOfDimension = definition.IsCrackOfDimension,
             IsTayberrs = definition.IsTayberrs,
             IsTayberrsStory = definition.IsTayberrsStory,
             SpecialClearReward = !practice && !definition.IsTutorial && !definition.IsClassExperience && !definition.DisableClearReward && !lostLand

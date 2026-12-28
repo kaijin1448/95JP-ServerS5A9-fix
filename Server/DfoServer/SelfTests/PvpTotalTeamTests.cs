@@ -190,7 +190,7 @@ internal static partial class PvpTotalTeamTests
         "[pvp matching possible character]", 0, 1, 0, 2, 0, 3, "[/pvp matching possible character]",
         "[free pvp enterable character]", 0, 1, "[/free pvp enterable character]",
         "[tournament enterable character]", 0, 1, "[/tournament enterable character]"),
-        Doc("[pvp map order]", 50000, "[/pvp map order]", "[pvp map basic data]", 50000, 1, 1, 1, 1, 1, 1, "[/pvp map basic data]"),
+        Doc("[pvp map order]", 50042, "[/pvp map order]", "[pvp map basic data]", 50042, 1, 1, 1, 1, 1, 1, "[/pvp map basic data]"),
         Doc("[pvp normal battle time]", 180000, "[pvp normal battle time for tournament]", 240000,
             "[pvp relay battle time]", 120000, "[pvp relay battle time for tournament]", 180000));
 

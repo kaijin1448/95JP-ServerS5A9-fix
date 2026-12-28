@@ -412,7 +412,9 @@ internal static class SqliteMigrations
         new(222, "预留：已下线功能", static (db, tx) => { }),
         new(223, "预留：已下线功能", static (db, tx) => { }),
         new(224, "账号角色共享宝珠收集箱", UpgradeAccountCollectBox),
-        new(225, "灵魂之冢角色每日段位奖励", CreateBossRushRewardTable),
+        new(225, "账号统计独立账本", (db, tx) => Execute(db, tx, CharacterRepository.AccountStatsSchema)),
+        new(226, "每日活跃度状态", (db, tx) => Execute(db, tx, CharacterRepository.ActivenessSchema)),
+        new(227, "灵魂之冢角色每日段位奖励", CreateBossRushRewardTable),
     ];
 
     static void UpgradeFatigueBattery209(SqliteConnection db, SqliteTransaction tx)

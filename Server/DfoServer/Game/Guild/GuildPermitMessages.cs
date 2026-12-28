@@ -57,4 +57,20 @@ internal sealed record GuildPermitOutcome(byte Flag, ushort InitiatorCharacterId
     /// <summary>拒绝、规划/提交失败或创建者已不在当前角色：只通知创建者，不动任何资产的余额。</summary>
     public static GuildPermitOutcome Rejected(ushort initiator, GuildCreateError error = GuildCreateError.None) =>
         new(0, initiator, 0, null, error);
+
+    /// <summary>
+    /// 建会失败时给创建者的真实原因。None 表示对方主动拒绝，客户端固定文案「对方拒绝认可」本就准确；
+    /// 其余原因客户端没有文案位，由 NOTI502 说明（发送侧同时用表外 flag 静默复位按钮）。
+    /// </summary>
+    public static string? FailureText(GuildCreateError error) => error switch
+    {
+        GuildCreateError.None => null,
+        GuildCreateError.NotEnoughGold => "金币不足，无法支付建会费用。",
+        GuildCreateError.NameTaken => "公会名称已被占用，请更换后重新发起认证。",
+        GuildCreateError.AddressTaken => "公会地址已被占用，请更换后重新发起认证。",
+        GuildCreateError.InvalidText => "公会名称或地址不符合要求，请重新填写。",
+        GuildCreateError.AlreadyInGuild => "创建者或对方已加入其它公会，无法完成建会。",
+        GuildCreateError.StalePlan => "建会信息已过期，请重新发起认证。",
+        _ => "建会失败，请稍后重试。",
+    };
 }

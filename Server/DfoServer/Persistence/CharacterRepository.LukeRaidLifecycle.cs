@@ -113,6 +113,12 @@ internal sealed partial class CharacterRepository : ILukeRaidLifecycleStore
             if (counts && eligible && candidate.FiendwarNoBaseThreat)
                 AddFiendwarTitleFact(db, tx, member.Character, member.Account, 7004);
             ApplyBattlePassRaidCompletion(db,tx,candidate,receipt);
+            if (counts && eligible)
+            {
+                ApplyActiveness(db, tx, member.Account, member.Character, 4, 1, candidate.Anchor);
+                AddAccountStat(db, tx, member.Account, member.Character, "raid", 1, "raid",
+                    FormattableString.Invariant($"raid:{candidate.Instance:N}:{candidate.Event:N}:{member.Character}"));
+            }
         }
         if (candidate.FinalPhase)
             CommitRaidGuildContribution(db, tx, candidate.Instance, candidate.RaidType, result,

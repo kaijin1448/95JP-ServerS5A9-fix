@@ -140,8 +140,24 @@ internal sealed class PvpArenaMatch
     {
         if (Phase != PvpArenaMatchPhase.Loading || Total is not null)
             throw new InvalidOperationException("不能在当前对局阶段启动传统决斗");
+        BeginFight(now);
+    }
+
+    void BeginFight(DateTimeOffset now)
+    {
         Phase = PvpArenaMatchPhase.Fighting;
         fightDeadline = now + fightDuration;
+    }
+
+    public bool AllLoaded => loaded.Count == Fighters.Length;
+
+    // 无双已收齐 298 且中继实际转发了一轮请求和应答。不得把心跳、单向流量或超时当作连接成功。
+    internal bool ConfirmRelay(DateTimeOffset now)
+    {
+        if (Phase != PvpArenaMatchPhase.Loading || !AllLoaded || now >= loadingDeadline ||
+            Mode != PvpArenaMode.Individual || Fighters.Length != 2 || Total is not null) return false;
+        BeginFight(now);
+        return true;
     }
 
     public bool MarkLoaded(Guid match, Guid member, DateTimeOffset now) => MarkBarrier(match, member, now, loaded);
@@ -152,10 +168,10 @@ internal sealed class PvpArenaMatch
         if (match != Id || Phase != PvpArenaMatchPhase.Loading || !Contains(member)) return false;
         if (now >= loadingDeadline) { Cancel(); return false; }
         if (!barrier.Add(member)) return false;
-        if (loaded.Count == Fighters.Length && (Total is not null || connected.Count == Fighters.Length))
+        if (AllLoaded && (Total is not null || connected.Count == Fighters.Length))
         {
             if (Total is not null) { Total.BeginSelection(now); Phase = PvpArenaMatchPhase.Selecting; }
-            else { Phase = PvpArenaMatchPhase.Fighting; fightDeadline = now + fightDuration; }
+            else BeginFight(now);
         }
         return true;
     }

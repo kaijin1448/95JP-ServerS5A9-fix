@@ -24,7 +24,13 @@ internal sealed class GuildProjection(InventoryProjection inventory, TownPresenc
             await inventory.RefreshAsync(context, change);
         // 客户端 NOTI 0x2AE 的 flag=0 分支同时负责「弹窗」和「按钮复位」，没有只复位不弹的值；
         // 因此失败仍发原标志位，误导文案由 PVF dstr 0xB47A 改成通用说明（全 exe 仅此一处引用）。
-        await context.Notify(NotiPacketType.REPLY_GUILD_CREATE_PERMIT, [outcome.Flag], "guild_permit_reply", CanSend);
+        // 客户端 0x2AE 的 flag=0 会弹固定「对方拒绝认可」；表外值（这里用 2）只复位认证按钮、不弹窗。
+        // 对方主动拒绝时固定文案本来就对；其余失败改成静默复位 + NOTI502 说明真实原因。
+        string? reason = outcome.Flag == 0 ? GuildPermitOutcome.FailureText(outcome.Error) : null;
+        await context.Notify(NotiPacketType.REPLY_GUILD_CREATE_PERMIT, [reason is null ? outcome.Flag : (byte)2],
+            "guild_permit_reply", CanSend);
+        if (reason is not null)
+            await context.NotifyNotice(ServerNoticeDisplay.Information, reason, "guild_permit_failure_notice", CanSend);
         if (outcome.Flag != 1 || context.Session.CaptureGuildMembership(initiator) is not { } receipt)
             return;
         var guild = receipt.Character.Guild!;

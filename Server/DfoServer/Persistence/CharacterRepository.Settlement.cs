@@ -254,6 +254,7 @@ internal sealed partial class CharacterRepository
         command.ExecuteNonQuery();
         ApplyBattlePassTayberrsClear(db, tx, owner.Account, run, prepared);
         ApplyBattlePassFormalClear(db, tx, owner.Account, run, prepared);
+        ApplyActivenessClear(db, tx, owner.Account, expected.Id, run, prepared.EventId.ToString("N"), DateTimeOffset.UtcNow);
         ApplyBattlePassDazzlementClear(db, tx, owner.Account, run, prepared);
         if (!run.Entry.IsPractice && !run.Entry.IsTrainingRoom && !run.Entry.IsTutorial &&
             !run.Entry.IsClassExperience && !run.Entry.IsQuestReplay && reward.TotalExperience > 0)

@@ -187,7 +187,8 @@ internal static class ServerRuntime
         var totalTeams = new Game.Pvp.PvpTotalTeamService(repository, arenaRules, totalRenameCard, clock);
         var arena = new Game.Pvp.PvpArenaService(gameCache, arenaRules, repository, ratings: pvpRatings,
             totalTeams: totalTeams, totalRatings: totalRatings, totalSkills: learning, quests: quests,
-            relayReleased: partyRelay is null ? null : (room, actor) => partyRelay.Release(PartyRelayGroup.Arena(room), actor));
+            relayReleased: partyRelay is null ? null : (room, actor) => partyRelay.Release(PartyRelayGroup.Arena(room), actor),
+            relayConfirmed: partyRelay is null ? null : partyRelay.HasMatchingHandshake);
         // GM notice 的公告出口：与 GM 聊天帧注入共用在线连接目录，帧内编码由 ServerNoticePackets 负责。
         var noticeSender = new GmNoticeSender(online);
         var authenticationRepository = new AuthenticationRepository(Path.Combine(options.DataDirectory, "game.db"));
@@ -1241,7 +1242,8 @@ internal static class ServerRuntime
         commands.Seal();
         log.Write("startup", new { Stage = "Command registration", State = "complete", Commands = commands.Count });
         var login = new LoginHandler(options, owners, accounts, channels, log);
-        var native = new NativeChannel(options, online, log, new NpcFavorAppearanceService(npcFavor));
+        var native = new NativeChannel(options, online, log, new NpcFavorAppearanceService(npcFavor), repository,
+            new DfoServer.Game.Activity.ActivenessService(repository, itemResources.Items, clock));
         var game = new GameProtocolHandler(options, login, commands, repository, towns, online, projection, log, createActivity, mailboxProjection, quests, debugSettings, adventureProjection,questEffects,itemResources.Contracts,stats,inventoryProjection,clock,guildProjection,passiveDrops,devil,creatures,creatureProjection,questStages,itemResources.Boosters,native,itemResources.Items,itemResources.GoldLimits,itemResources.EpicPieces,experienceBonuses,weaponSkinProjection,expertStores,presence,incounts: incounts,levels: levelProjection,social: social,parties: parties,operationHope: operationHope,prepareDungeon: dungeon is DungeonHandler formal
             ? (Action<Network.Protocol.GameConnectionContext>)(context =>
             {

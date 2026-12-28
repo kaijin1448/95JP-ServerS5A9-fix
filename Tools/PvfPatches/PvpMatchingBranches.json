@@ -1,0 +1,123 @@
+{
+  "SourceAnsiSha256": "5f7fd152b8caf07b8d11504fd988fdff189ce939fbdc7510c5c25759cb610aaa",
+  "SourceWideSha256": "16a44ce06419ca9139bf312e44609440d3a6e103347719e3d0b4f39f62c27714",
+  "RequiredPaths": [
+    "etc/pvppracticecombo/gunblader.etc",
+    "etc/pvppracticecombo/swordman.etc",
+    "etc/pvppracticecombo/mage.etc",
+    "etc/pvppracticecombo/demoniclancer.etc"
+  ],
+  "Entries": [
+    {
+      "Path": "etc/pvpparameter.etc",
+      "BeforeSha256": "7fc8c495180078142c64bc8b63ff4e78b1e5efa97bcc22ab35561495c0344ddc",
+      "Reason": "P13: fill only missing promoted branches from the arena table, no base or Creator changes",
+      "Edits": [
+        {
+          "Index": 12331,
+          "DeleteCount": 0,
+          "Tokens": [
+            {
+              "Type": 0,
+              "Value": 0,
+              "NewWideText": null
+            },
+            {
+              "Type": 0,
+              "Value": 5,
+              "NewWideText": null
+            }
+          ]
+        },
+        {
+          "Index": 12355,
+          "DeleteCount": 0,
+          "Tokens": [
+            {
+              "Type": 0,
+              "Value": 3,
+              "NewWideText": null
+            },
+            {
+              "Type": 0,
+              "Value": 5,
+              "NewWideText": null
+            }
+          ]
+        },
+        {
+          "Index": 12419,
+          "DeleteCount": 0,
+          "Tokens": [
+            {
+              "Type": 0,
+              "Value": 13,
+              "NewWideText": null
+            },
+            {
+              "Type": 0,
+              "Value": 3,
+              "NewWideText": null
+            },
+            {
+              "Type": 0,
+              "Value": 13,
+              "NewWideText": null
+            },
+            {
+              "Type": 0,
+              "Value": 4,
+              "NewWideText": null
+            }
+          ]
+        },
+        {
+          "Index": 12427,
+          "DeleteCount": 0,
+          "Tokens": [
+            {
+              "Type": 0,
+              "Value": 15,
+              "NewWideText": null
+            },
+            {
+              "Type": 0,
+              "Value": 1,
+              "NewWideText": null
+            }
+          ]
+        },
+        {
+          "Index": 12429,
+          "DeleteCount": 0,
+          "Tokens": [
+            {
+              "Type": 0,
+              "Value": 15,
+              "NewWideText": null
+            },
+            {
+              "Type": 0,
+              "Value": 3,
+              "NewWideText": null
+            },
+            {
+              "Type": 0,
+              "Value": 15,
+              "NewWideText": null
+            },
+            {
+              "Type": 0,
+              "Value": 4,
+              "NewWideText": null
+            }
+          ]
+        }
+      ],
+      "AfterSha256": "3f4b22a77a97bc58fec886eb65cdcc147e19db2d02a9260969202418909b1402",
+      "BeforeBytes": 63405,
+      "AfterBytes": 63475
+    }
+  ],
+  "TargetWideSha256": "16a44ce06419ca9139bf312e44609440d3a6e103347719e3d0b4f39f62c27714"
+}

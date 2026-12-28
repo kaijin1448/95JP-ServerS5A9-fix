@@ -49,6 +49,15 @@ internal sealed partial class TcpPeer
             frames++;
             packet = Read();
         } while (packet is { Kind: 0, Opcode: 563 });
+        // TownProjection 在 563 余额之后重新投影公共背包，活动开放时先同步攻坚材料。
+        if (packet is { Kind: 0, Opcode: 13, Body: [44, ..] })
+        {
+            TestCheck.That(packet.Body.Length >= 3 && packet.Body.Length == 3 + U16(packet.Body, 1) * 123, "攻坚材料完整行");
+            packet = Read();
+        }
+        TestCheck.That(packet is { Kind: 0, Opcode: 13, Body: [45, _, _, ..] } &&
+            U16(packet.Body, 1) <= 50 && packet.Body.Length == 3 + U16(packet.Body, 1) * 123, "材料余额后的公共背包完整行");
+        packet = Read();
         TestCheck.That(packet is { Kind: 0, Opcode: 1460 }, "账号材料全量之后独立初始化账号攻坚周额度");
         RaidAccountMaterialLimits = ValidateLimits(packet.Body);
         RaidCharacterMaterialLimits = ValidateLimits(Expect(0, 1461).Body);

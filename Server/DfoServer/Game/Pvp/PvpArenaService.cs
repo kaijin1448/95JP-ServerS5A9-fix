@@ -25,6 +25,7 @@ internal sealed partial class PvpArenaService
     readonly DfoServer.GameWorld.Characters.SkillLearningCatalog? totalSkills;
     readonly DfoServer.GameWorld.Quests.QuestCatalog? quests;
     readonly Action<ushort, ushort>? relayReleased;
+    readonly Func<PvpArenaRoom, bool>? relayConfirmed;
     ushort nextId;
     public event Action? Changed;
     public void PresenceChanged() => Changed?.Invoke();
@@ -32,7 +33,8 @@ internal sealed partial class PvpArenaService
     public PvpArenaService(GameCache memory, PvpArenaCatalog catalog, IPvpArenaResultStore results, int matchingCapacity = 4096,
         PvpRatingSettlement? ratings = null, PvpTotalTeamService? totalTeams = null,
         PvpTotalRatingSettlement? totalRatings = null, DfoServer.GameWorld.Characters.SkillLearningCatalog? totalSkills = null,
-        DfoServer.GameWorld.Quests.QuestCatalog? quests = null, Action<ushort, ushort>? relayReleased = null)
+        DfoServer.GameWorld.Quests.QuestCatalog? quests = null, Action<ushort, ushort>? relayReleased = null,
+        Func<PvpArenaRoom, bool>? relayConfirmed = null)
     {
         if (matchingCapacity is < 1 or > 65534) throw new ArgumentOutOfRangeException(nameof(matchingCapacity));
         this.catalog = catalog;
@@ -43,6 +45,7 @@ internal sealed partial class PvpArenaService
         this.totalSkills = totalSkills;
         this.quests = quests;
         this.relayReleased = relayReleased;
+        this.relayConfirmed = relayConfirmed;
         this.matchingCapacity = matchingCapacity;
         rooms = memory.CreateIndex<ushort, PvpArenaRoom>();
         members = memory.CreateIndex<GameSession, PvpArenaMembership>();
@@ -74,7 +77,8 @@ internal sealed partial class PvpArenaService
             {
                 if (!admission.Actor.IsCurrent() || !ReferenceEquals(admission.Actor.Character, session.Selected) ||
                     members.TryGetValue(session, out _) || AllocateId() == 0) return null;
-                var room = new PvpArenaRoom(nextId, ChannelKey(admission.Identity.Channel), title, mode, map, titlePreset, password);
+                var room = new PvpArenaRoom(nextId, ChannelKey(admission.Identity.Channel), title, mode,
+                    catalog.BattleMap(map), titlePreset, password);
                 if (!room.Commands.Wait(0)) throw new InvalidOperationException("新建决斗房间门禁已被占用");
                 bool installed = false;
                 try
@@ -135,17 +139,18 @@ internal sealed partial class PvpArenaService
         member => !member.Room.IsMatching && member.Room.SetSeatClosed(member.Token, seat, closed), PvpArenaNoticeKind.Seats);
 
     public PvpArenaNotice[] Configure(GameSession session, PvpArenaMode mode, ushort map) =>
-        catalog.IsMapIndex(map) ? Change(session, member => !member.Room.IsMatching && member.Room.Configure(member.Token, mode, map), PvpArenaNoticeKind.State) : [];
+        catalog.IsMapIndex(map) ? Change(session, member => !member.Room.IsMatching &&
+            member.Room.Configure(member.Token, mode, catalog.BattleMap(map)), PvpArenaNoticeKind.State) : [];
 
     public PvpArenaNotice[] Start(GameSession session, DateTimeOffset now) => RecoverRatings(session) ? Change(session, member =>
     {
         var room = member.Room;
         if (room.IsMatching || room.Match is not null || session.ChannelEntry is not { } channel) return false;
         var match = room.Start(member.Token, now, TimeSpan.FromSeconds(30),
-            catalog.BattleDurationFor(channel.Type), selectedMap: catalog.BattleMap(room.Map));
+            catalog.BattleDurationFor(channel.Type));
         if (match is null) return false;
-        // 传统24型手动房由客户端自行推进倒计时，不上报普通房的加载屏障。
-        if (channel.Type == 24) match.BeginTraditionalPeerBattle(now);
+        // 自由13和传统24手动房由客户端推进倒计时，不走无双匹配的 298/299 屏障。
+        if (channel.Type is 13 or 24) match.BeginTraditionalPeerBattle(now);
         return true;
     }, PvpArenaNoticeKind.Start) : [];
 
@@ -161,7 +166,19 @@ internal sealed partial class PvpArenaService
     }
 
     public PvpArenaNotice[] Loaded(GameSession session, Guid match, DateTimeOffset now) => Change(session, member =>
-        member.Room.Match?.MarkLoaded(match, member.Token, now) == true, PvpArenaNoticeKind.Loaded);
+    {
+        if (member.Room.Match?.MarkLoaded(match, member.Token, now) != true) return false;
+        TryConfirmRelay(member.Room, now);
+        return true;
+    }, PvpArenaNoticeKind.Loaded);
+
+    bool WaitingForRelay(PvpArenaRoom room) => relayConfirmed is not null &&
+        room is { IsTotal: false, MatchingLoad.Phase: PvpMatchingLoadPhase.Started,
+            Match: { Phase: PvpArenaMatchPhase.Loading, AllLoaded: true, Fighters.Length: 2 } } &&
+        room.MatchingLoad.RoomMembers.All(member => member.Actor.Session.ChannelEntry?.Type == 8);
+
+    bool TryConfirmRelay(PvpArenaRoom room, DateTimeOffset now) => WaitingForRelay(room) &&
+        Registered(room.MatchingLoad!) && relayConfirmed!(room) && room.Match!.ConfirmRelay(now);
 
     // 客户端逐席报告1表示该席已无待连接peer；只检查本局其它参战者，空席/旁观席不参与屏障。
     public PvpArenaNotice[] Connected(GameSession session, Guid match, IReadOnlyList<bool> seats, DateTimeOffset now) =>
@@ -203,7 +220,7 @@ internal sealed partial class PvpArenaService
             PvpArenaResultRecord? record;
             lock (gate)
             {
-                if (!Current(member) || member.Room.Match is not { } current) return null;
+                if (!Current(member) || member.Room.Match is not { } current || member.Room.HasCancelledOrdinaryMatching) return null;
                 if (!current.Fighters.Any(row => row.Membership == member.Token)) return null;
                 match = current;
                 record = match.CommittedRecord ?? match.CaptureRecord(member.Room.Instance, member.Room.Channel, now,
@@ -257,8 +274,13 @@ internal sealed partial class PvpArenaService
             lock (gate)
             {
                 if (!Current(member) || !apply(member)) return [];
+                // 仅最后加载的 1v1 客户端可能在场景就绪前错过对手的 281；只重放本局已确认的角色。
+                ushort? previous = kind == PvpArenaNoticeKind.Loaded && member.Room is
+                    { IsMatching: true, IsTotal: false, Match: { AllLoaded: true, Fighters.Length: 2 } match }
+                    ? match.Fighters.Single(f => f.Membership != member.Token).CharacterId : null;
                 return Notices(member.Room, member.Room.View()).Select(notice => notice with
                 {
+                    PreviouslyLoadedPeer = notice.Recipient.Token == member.Token ? previous : null,
                     Kind = kind, ReadySeat = member.Room.Member(member.Token)!.Seat,
                     Peer = member.Actor.Character.Id, VictimSeat = member.Room.Member(member.Token)!.Seat,
                     KillerSeat = member.Room.Match?.Fighters.FirstOrDefault(row => row.CharacterId == killer)?.Seat ?? byte.MaxValue,

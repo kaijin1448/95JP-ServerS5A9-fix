@@ -61,9 +61,12 @@ internal static class PvpArenaSessionTests
             That(ordinary.UsesArenaSkills && ordinary.CapturePvpArenaAdmission() is not null &&
                 ordinary.CapturePvpMatchingAdmission() is null,
                 "普通决斗使用独立决斗技能并允许手动房间，不扩大自动匹配门禁");
-            var ordinaryCreated = arena.Create(ordinary, "ordinary", PvpArenaMode.Individual, 0)!;
+            // 1 是随机地图行；建房时就要固定成实体序号，否则 41/42 报随机、45 报实体，客户端不预加载。
+            var ordinaryCreated = arena.Create(ordinary, "ordinary", PvpArenaMode.Individual, 1)!;
             That(ordinaryCreated.Member.IsCurrent && ordinary.GetState() == UserState.PvpRoom,
                 "type4在原Session和房间服务中安装真实成员");
+            That(ordinaryCreated.View.Map == 0,
+                "传统房随机地图序号在建房时固定为实体序号，全程一致");
             ordinaryCreated.Member.Room.Commands.Release();
             await arena.DetachAsync(ordinary);
             var parties = new DfoServer.Game.Party.PartyService(repository);

@@ -13,7 +13,8 @@ namespace DfoServer.Network.Protocol;
 
 // 只索引原游戏连接的传输引用；owner、角色和副本状态仍归原 GameSession。
 internal sealed partial class NativeChannel(ServerOptions options, OnlineSessionDirectory online, ServerLog log,
-    NpcFavorAppearanceService? favorNpcs = null) : IConnectionProtocol
+    NpcFavorAppearanceService? favorNpcs = null, DfoServer.Persistence.CharacterRepository? accountStats = null,
+    DfoServer.Game.Activity.ActivenessService? activity = null) : IConnectionProtocol
 {
     readonly ConcurrentDictionary<uint, Registration> registrations = new();
     TcpListener? listener;
@@ -86,6 +87,16 @@ internal sealed partial class NativeChannel(ServerOptions options, OnlineSession
     public async Task RunAsync(ConnectionContext connection)
     {
         var packet = await NativeFrame.ReadAsync(connection.Stream, connection.Stop);
+        if (packet.Route == AccountStatsRoute)
+        {
+            await RunAccountStatsAsync(connection, packet);
+            return;
+        }
+        if (packet.Route == ActivityRoute)
+        {
+            await RunActivityAsync(connection, packet);
+            return;
+        }
         await using var lease = Bind(packet.Association, connection);
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(connection.Stop, lease.Context.Stop);
         log.Write("native_associated", new { Connection = connection.Id, GameConnection = lease.Context.Id,
@@ -134,6 +145,8 @@ internal sealed partial class NativeChannel(ServerOptions options, OnlineSession
         public GameConnectionContext Context { get; } = context;
         public uint Token { get; } = token;
         internal NativeLease? Current;
+        internal long LastStatsQuery = Environment.TickCount64 - 1000;
+        internal long LastActivityQuery = Environment.TickCount64 - 1000;
 
         public void Dispose()
         {

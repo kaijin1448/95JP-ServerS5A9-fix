@@ -11,6 +11,7 @@ using DfoServer.GameWorld.Items;
 using DfoServer.GameWorld.Towns;
 using DfoServer.Infrastructure;
 using DfoServer.Network;
+using DfoServer.Network.Builders;
 using DfoServer.Network.Handlers;
 using DfoServer.Network.Projection;
 using DfoServer.Network.Projection.Inventory;
@@ -22,7 +23,7 @@ namespace DfoServer;
 
 /// <summary>
 /// 建会认证链路（阶段 2 最后一段）的 Handler 级自测：真实库 + 真实会话 + 真实发送队列，
-/// 不需要 PVF 也不需要 socket。覆盖 `0x2E5` 的失败码 3 / 5 / 23 / 34、**顺序模式**（目标不在线仍回 01 并把
+/// 不需要 PVF 也不需要 socket。覆盖 `0x2E5` 的静默复位、单条失败说明、原生失败提示、**顺序模式**（目标不在线仍回 01 并把
 /// 申请留在登记表里）、拒绝分支不建会不扣钱、**关窗分支（`0x2E7` 只清草稿、不取消申请）**、接受时
 /// **在创建者自己的会话里提交**并把金币差额与 `NOTI 0x2AE`/`0x47`/`0x3A` 发到**创建者连接自己的上下文**，
 /// 以及创建者离线时的离线租约提交与失败码 103。
@@ -137,22 +138,21 @@ internal static class GuildPermitHandlerTests
             await Dispatch(creatorPeer, (ushort)CmdPacketType.CHECK_GUILD_CREATE_PROMOTE_MSG, Text("介绍文本"));
             Only(creatorPeer, 1, 0x02E3, [0x01], "介绍校验可用");
 
-            // ② 失败码 3：角色不存在。
+            // ② 至 ④：失败仍须复位按钮，但不能在具体说明之外再弹客户端默认提示。
             creatorPeer.Clear();
             await Dispatch(creatorPeer, 0x02E5, Permit(2, "NoSuchRole"));
-            First(creatorPeer, 1, 0x02E5, [0x00, 0x03, 0x00], "★ 目标不存在回失败码 3（「玩家不在线或者不存在。」）");
+            InviteRejected(creatorPeer, "找不到该角色，或该角色当前没有登录。");
             That(permits.Count == 0, "失败的邀请不留下申请");
 
-            // ③ 失败码 5：目标与创建者同账号。
             creatorPeer.Clear();
             await Dispatch(creatorPeer, 0x02E5, Permit(2, "GuildSecond"));
-            First(creatorPeer, 1, 0x02E5, [0x00, 0x05, 0x00], "★ 目标与创建者同账号回失败码 5");
+            InviteRejected(creatorPeer, "该角色与创建者属于同一账号，请换一个角色。");
             That(permits.Count == 0, "同账号邀请不登记申请");
 
-            // ④ 失败码 23：目标已在公会。
             creatorPeer.Clear();
             await Dispatch(creatorPeer, 0x02E5, Permit(2, "GuildOther"));
-            First(creatorPeer, 1, 0x02E5, [0x00, 0x17, 0x00], "★ 目标已在公会回失败码 23（「无法加入该公会。」）");
+            InviteRejected(creatorPeer, "该角色已经在公会中，无法作为创建成员。");
+            That(permits.Count == 0, "已入会目标不登记申请，允许马上更换目标");
 
             // ⑤ 顺序模式：角色存在但不在线**不再是失败** —— 回 01，申请留在登记表里等它入城时补投。
             creatorPeer.Clear();
@@ -278,17 +278,20 @@ internal static class GuildPermitHandlerTests
             Only(inviteePeer, 1, 0x02E6, [0x00, 0x27, 0x00], "已入会认可答复使用本版错误表39，不沿用邀请错误码23");
             That(Gold(repository, creatorOwner, creator.Id) == 700_000 && permits.Count == 0,
                 "已入会的认可被拒绝，不重复扣费或保留旧申请");
+            That(creatorPeer.Sent.Count == 2 && At(creatorPeer.Sent, 0, 0, 0x02AE, [0x02]) &&
+                At(creatorPeer.Sent, 1, 0, 502, ServerNoticePackets.Information(
+                    GuildPermitOutcome.FailureText(GuildCreateError.AlreadyInGuild)!)),
+                "★ 对方已入会：创建者静默复位并收到真实原因，不只看到「对方拒绝认可」");
 
-            // ⑪ 创建者已在公会后再次邀请：回 34（目标自己已在会时先回 23，因此这里换一个未入会的角色当目标）。
+            // ⑪ 双方都已入会时，仍优先说明目标已入会。
             creatorPeer.Clear();
             await Dispatch(creatorPeer, 0x02E5, Permit(2, "GuildOffline"));
-            First(creatorPeer, 1, 0x02E5, [0x00, 0x22, 0x00], "★ 已在公会的角色不能再发起建会认证");
+            InviteRejected(creatorPeer, "创建者已经在公会中，无法再创建公会。");
             That(permits.Count == 0, "失败的第二次邀请不留下申请");
 
-            // ⑪-b 目标已在公会（⑩ 认可认证后入会的那个角色）：回 23，同样不登记申请。
             creatorPeer.Clear();
             await Dispatch(creatorPeer, 0x02E5, Permit(2, "GuildInvitee"));
-            First(creatorPeer, 1, 0x02E5, [0x00, 0x17, 0x00], "★ 入会后的角色不能再被邀请（回 23「无法加入该公会。」）");
+            InviteRejected(creatorPeer, "该角色已经在公会中，无法作为创建成员。");
             That(permits.Count == 0, "目标已在公会时不登记申请");
 
             // ⑫ 顺序模式的离线建会：创建者发起邀请后**离线**，被邀请方之后才入城认可。
@@ -342,6 +345,28 @@ internal static class GuildPermitHandlerTests
                 Scalar(path, "SELECT count(*) FROM guild_members WHERE character_id=" + poorInvitee.Id) is 0L,
                 "★ 失败的离线建会不建会、不扣钱、不写成员行");
             That(permits.Count == 0, "答复后申请取出即删（离线路径同样不会二次提交）");
+
+            // ⑭ 在线创建者金币不足：0x2AE[0] 只负责复位按钮，真实原因另发 NOTI502（不再只显示「对方拒绝认可」）。
+            using var poorOnlineOwner = owners.Acquire("guild-permit-poor-online", () => { });
+            var poorOnline = repository.Create(poorOnlineOwner, new("PoorOnl", Room, null)
+            {
+                Level = 60, Inventory = InventorySnapshot.Empty with { Gold = 100 }
+            });
+            var poorOnlineInvitee = repository.Create(seqInviteeOwner, new("PoorOnlGuest", Room, null) { Level = 60 });
+            await using var poorOnlinePeer = new Peer(poorOnlineOwner, Ready(repository, towns, poorOnlineOwner, poorOnline.Slot), 5);
+            await using var poorOnlineInviteePeer = new Peer(seqInviteeOwner,
+                Ready(repository, towns, seqInviteeOwner, poorOnlineInvitee.Slot), 6);
+            poorOnlinePeer.Session.GuildPermitResolved = outcome => guild.ResolvedAsync(poorOnlinePeer.Context, outcome);
+            online.Register(poorOnlineOwner, poorOnlinePeer.Session);
+            online.Register(seqInviteeOwner, poorOnlineInviteePeer.Session);
+            permits.Register(Pending(poorOnline.Id, "guild-permit-poor-online", poorOnlineInvitee.Id, "穷公会在线"));
+            await Dispatch(poorOnlineInviteePeer, 0x02E6, [0x01]);
+            Only(poorOnlineInviteePeer, 1, 0x02E6, [0x00, 0x22, 0x00], "在线创建者金币不足时认可方回 34");
+            That(poorOnlinePeer.Sent.Count == 2 && At(poorOnlinePeer.Sent, 0, 0, 0x02AE, [0x02]) &&
+                At(poorOnlinePeer.Sent, 1, 0, 502, ServerNoticePackets.Information("金币不足，无法支付建会费用。")),
+                "★ 创建者收到 0x2AE[2] 静默复位与 NOTI502「金币不足，无法支付建会费用。」");
+            That(Gold(repository, poorOnlineOwner, poorOnline.Id) == 100 && repository.GuildOf(poorOnline.Id) is null,
+                "★ 金币不足不建会、不扣钱");
         }
         finally
         {
@@ -416,11 +441,10 @@ internal static class GuildPermitHandlerTests
     static void Only(Peer peer, byte kind, ushort opcode, byte[] body, string message) =>
         That(peer.Sent.Count == 1 && At(peer.Sent, 0, kind, opcode, body), message + "（实发 " + Describe(peer.Sent) + "）");
 
-    /// <summary>邀请被拒后服务端会补一条 NOTI502 说明真实原因，因此只断言首帧是业务应答、其余只允许 502。</summary>
-    static void First(Peer peer, byte kind, ushort opcode, byte[] body, string message) =>
-        That(peer.Sent.Count >= 1 && At(peer.Sent, 0, kind, opcode, body) &&
-             peer.Sent.Skip(1).All(frame => frame.Opcode == (ushort)NotiPacketType.SERVER_NOTICE_MESSAGE),
-             message + "（实发 " + Describe(peer.Sent) + "）");
+    static void InviteRejected(Peer peer, string reason) =>
+        That(peer.Sent.Count == 2 && At(peer.Sent, 0, 1, 0x02E5, [0, 0, 0]) &&
+             At(peer.Sent, 1, 0, 502, ServerNoticePackets.Information(reason)),
+             "认证邀请失败应静默复位并只弹一次「" + reason + "」（实发 " + Describe(peer.Sent) + "）");
 
     static string Describe(IReadOnlyList<Frame> sent) => sent.Count == 0 ? "无" : string.Join(", ",
         sent.Select(frame => $"({frame.Kind},{frame.Opcode:X4})[{Convert.ToHexString(frame.Body)}]"));

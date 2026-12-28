@@ -1,3 +1,11 @@
+using System.Buffers.Binary;
+using System.Collections.Immutable;
+using System.Net;
+using DfoServer.Infrastructure;
+using DfoServer.Network;
+using DfoServer.Network.Projection;
+using DfoServer.Network.Protocol;
+using DfoServer.Network.Relay;
 using DfoServer.Game.Accounts;
 using DfoServer.Game.Caching;
 using DfoServer.Game.Characters;
@@ -105,14 +113,62 @@ internal static class PvpMatchingSessionTests
             await Loads(first, third, replacement);
             await RatingTakeover();
             await MatchingDriver();
+            await LateRelay();
+
+            async Task LateRelay()
+            {
+                using var oa = owners.Acquire("matching-late-a", () => { });
+                using var ob = owners.Acquire("matching-late-b", () => { });
+                var a = Session(oa, "LateA", channelType: 8); var b = Session(ob, "LateB", channelType: 8);
+                foreach (var session in new[] { a, b }) { session.Select(0); session.MarkReady(); }
+                PvpArenaRoom? confirmedRoom = null;
+                var service = new PvpArenaService(memory, PvpArenaCatalogTests.Fixture([0, 0, 0, 1]), repository,
+                    ratings: Ratings(), relayConfirmed: room => ReferenceEquals(room, confirmedRoom));
+                var now = DateTimeOffset.UtcNow;
+                foreach (int seconds in new[] { 30, 2 })
+                {
+                    var pair = service.PairOrdinary(service.QueueOrdinary(a)!, service.QueueOrdinary(b)!, now, TimeSpan.FromSeconds(45))!;
+                    var room = service.PrepareOrdinaryMatching(pair, 1, now)!.Room;
+                    PvpArenaMatch match;
+                    try
+                    {
+                        service.CompleteMatchingLoad(a, pair.Id, now);
+                        service.CompleteMatchingLoad(b, pair.Id, now);
+                        service.StartOrdinaryMatching(room, now);
+                        match = room.Match!;
+                        confirmedRoom = room;
+                        service.Loaded(a, match.Id, now);
+                        That(match.Phase == PvpArenaMatchPhase.Loading, "已完成双向握手仍须等待第二端 298");
+                        confirmedRoom = null;
+                        service.Loaded(b, match.Id, now);
+                        That(match.Phase == PvpArenaMatchPhase.Loading, "没有本房握手时，双方 298 不代替 299");
+                    }
+                    finally { room.Commands.Release(); }
+                    confirmedRoom = room;
+                    var notices = await service.MaintainMatchingAsync(now.AddSeconds(seconds));
+                    if (seconds == 30)
+                        That(notices.Length == 2 && notices.All(n => n.Kind == PvpArenaNoticeKind.MatchingCancelled) &&
+                            match.CommittedRecord is null, "到期才观察到中继应答不复活旧局、不写评分");
+                    else
+                        That(notices.Length == 2 && notices.All(n => n.Kind == PvpArenaNoticeKind.Connected &&
+                            n.View.MatchId == match.Id && n.View.MatchPhase == PvpArenaMatchPhase.Fighting) &&
+                            (await service.MaintainMatchingAsync(now.AddSeconds(31))).Length == 0 &&
+                            match.Phase == PvpArenaMatchPhase.Fighting, "298 后才收到握手也只开战一次，旧的加载期限不再取消");
+                }
+            }
 
             async Task MatchingDriver()
             {
                 using var oa = owners.Acquire("matching-driver-a", () => { });
                 using var ob = owners.Acquire("matching-driver-b", () => { });
-                var a = Session(oa, "DriverA"); var b = Session(ob, "DriverB");
+                var a = Session(oa, "DriverA", channelType: 8); var b = Session(ob, "DriverB", channelType: 8);
                 foreach (var session in new[] { a, b }) { session.Select(0); session.MarkReady(); }
-                var service = new PvpArenaService(memory, PvpArenaCatalogTests.Fixture([0, 0, 0, 1]), repository, ratings: Ratings());
+                using var log = new ServerLog(root, null, false);
+                using var relay = PartyRelayService.Start(new ServerOptions { PartyRelayBasePort = PartyRelayTests.FreeBase(1),
+                    PartyRelayPoolSize = 1, PublicAddress = "127.0.0.1" }, log, IPAddress.Loopback)!;
+                a.SetPartyEndpoint(new(5, 1, 1, 31001, 512)); b.SetPartyEndpoint(new(5, 1, 1, 31002, 512));
+                var service = new PvpArenaService(memory, PvpArenaCatalogTests.Fixture([0, 0, 0, 1]), repository, ratings: Ratings(),
+                    relayReleased: (room, actor) => relay.Release(PartyRelayGroup.Arena(room), actor));
                 var ta = service.QueueOrdinary(a)!; var tb = service.QueueOrdinary(b)!;
                 var now = DateTimeOffset.UtcNow;
                 await b.CommandGate.WaitAsync();
@@ -131,6 +187,46 @@ internal static class PvpMatchingSessionTests
                         a.CommandGate.CurrentCount == 1 && b.CommandGate.CurrentCount == 1 &&
                         service.QueuedMatching(channel).Length == 0,
                         "驱动原子转换双人私有房间，捕获真实显示评分并归还连接门禁，初始化前保留房间门禁");
+                    var ratings = entry.Load.Members.Select((ticket, at) =>
+                        KeyValuePair.Create(ticket.Actor.Character.Id, entry.Ratings[at])).ToImmutableDictionary();
+                    foreach (var notice in entry.Initial)
+                    {
+                        var actor = notice.Recipient.Actor;
+                        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                        var frames = new List<(ushort Op, byte[] Body)>();
+                        await using var sender = new GameConnectionSender(actor.Owner, Stream.Null, stop, 0,
+                            (_, op, _, body, _) => frames.Add((op, body.ToArray())));
+                        var context = new GameConnectionContext(new(1, IPAddress.Loopback, Stream.Null, stop),
+                            actor.Owner, actor.Session, sender) { PartyRelay = relay };
+                        PvpArenaProjection.Notice(context, notice with { Kind = PvpArenaNoticeKind.Matching,
+                            MatchingId = entry.Load.Id, MatchingRatings = ratings }, null);
+                        await sender.DrainAsync().WaitAsync(stop.Token);
+                        var initial = frames.Single(f => f.Op == 41).Body;
+                        int own = actor.Session == a ? 0 : 1;
+                        That(initial.Length == 39 && initial[6] == 0 && initial[10 + own * 3] == 0 &&
+                            BinaryPrimitives.ReadUInt16LittleEndian(initial.AsSpan(11 + own * 3)) == actor.Character.Id &&
+                            BinaryPrimitives.ReadUInt16LittleEndian(initial.AsSpan(11 + (1 - own) * 3)) == ushort.MaxValue,
+                            "无双匹配41先装本人，保留真实房主席；对手须在当前房间生效后加入");
+                        That(frames.Select(f => (int)f.Op).SequenceEqual([2, 2, 11, 41, 51, 43, 11, 504, 505]) &&
+                            frames[7].Body.Length == 32 && frames[7].Body[0] == 2,
+                            "无双匹配装席后刷新中继端点，预加载不提前指定房主");
+                        Bytes(frames[6].Body, frames[2].Body, "对端加入后仍使用本局同一组中继地址");
+                        var body = frames[2].Body;
+                        That(body.Length == 45 && body[0] == 2 && new[] { 1, 23 }.All(offset =>
+                            BinaryPrimitives.ReadUInt16BigEndian(body.AsSpan(offset + 10)) == relay.BasePort &&
+                            BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(offset + 2)) == 0x0100007Fu &&
+                            BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(offset + 6)) == 0x0100007Fu),
+                            "两端在首次41前已收到本房间中继，而非上一局或好友端点");
+                    }
+                    await PartyRelayTests.CheckArenaPreloadAsync(entry.Room, relay.BasePort, a.Selected!.Id, b.Selected!.Id);
+                    That(entry.Room.Match is null && entry.Room.MatchingLoad!.Phase == PvpMatchingLoadPhase.Loading,
+                        "预加载期间收到双向握手不替代570，也不直接开战");
+                    var originalRows = entry.Initial[0].Endpoints;
+                    var routed = relay.RewriteArena(entry.Room, entry.Room.View(), originalRows.ToArray(), null);
+                    That(routed.Length == 2 && routed.All(r => r.Endpoint is { } e &&
+                        e.Port == relay.BasePort && e.InnerAddress == 0x0100007Fu && e.OuterAddress == 0x0100007Fu) &&
+                        originalRows.Select(r => r.Endpoint!.Port).Order().SequenceEqual(new ushort[] { 31001, 31002 }),
+                        "普通匹配不能按同内网地址判定同机，内外路由都须与中继端口对应且不改登记值");
                     That(await service.PrepareNextOrdinaryMatchingAsync(now) is null,
                         "同一对票据只转换一次，驱动不复用已消费预约");
                     service.CancelMatchingRoom(entry.Room, now);
@@ -245,9 +341,16 @@ internal static class PvpMatchingSessionTests
                         service.CancelMatchingRoom(room, now + duration).Length == 0,
                         "匹配预加载只启动一局，后续仍有正式加载与P2P屏障，旧取消不拆开战房间");
                     var match = room.Match!;
-                    service.Loaded(a, match.Id, now); service.Loaded(b, match.Id, now);
-                    service.Connected(a, match.Id, Enumerable.Repeat(true, 8).ToArray(), now);
+                    var early = service.Loaded(b, match.Id, now);
+                    That(early.Length == 2 && early.All(x => x.PreviouslyLoadedPeer is null), "首端加载不预报对手");
                     service.Connected(b, match.Id, Enumerable.Repeat(true, 8).ToArray(), now);
+                    var late = service.Loaded(a, match.Id, now);
+                    That(late.Length == 2 && late.Single(x => x.Recipient.Actor.Session == a).PreviouslyLoadedPeer == b.Selected!.Id &&
+                        late.Single(x => x.Recipient.Actor.Session == b).PreviouslyLoadedPeer is null &&
+                        service.Loaded(a, match.Id, now).Length == 0 && match.Phase == PvpArenaMatchPhase.Loading,
+                        "仅慢端补对手加载，不重复发布，不代替缺少的299");
+                    service.Connected(a, match.Id, Enumerable.Repeat(true, 8).ToArray(), now);
+                    That(match.Phase == PvpArenaMatchPhase.Fighting, "双方真实加载和连接到齐才进入战斗");
                     service.Death(b, match.Id, b.Selected!.Id, a.Selected!.Id);
                     var result = service.RecordResult(a, now)!;
                     That(result.RatingMode == PvpRatingMode.Matching && result.Participants.All(row => row.Rating is
@@ -277,6 +380,46 @@ internal static class PvpMatchingSessionTests
                 That(a.Phase == SessionPhase.Town && b.Phase == SessionPhase.Town &&
                     ReferenceEquals(a.Selected, original) && service.Directory(channel).Length == 0,
                     "匹配转换及离场不改角色数据，空私有房间已回收");
+
+                // 同一局两人均已加载，只有客席回报连接；覆盖维护先到和房主迟到包先到两种次序。
+                foreach (bool lateReport in new[] { false, true })
+                {
+                    pair = Pair(); entry = Enter(pair); room = entry.Room;
+                    PvpArenaMatch loading;
+                    bool[] connected = Enumerable.Repeat(true, 8).ToArray();
+                    try
+                    {
+                        service.CompleteMatchingLoad(b, pair.Id, now);
+                        service.CompleteMatchingLoad(a, pair.Id, now);
+                        That(service.StartOrdinaryMatching(room, now).Length == 2, "双端预加载确认后开始正式加载");
+                        loading = room.Match!;
+                        service.Loaded(b, loading.Id, now);
+                        service.Connected(b, loading.Id, connected, now);
+                        service.Loaded(a, loading.Id, now);
+                    }
+                    finally { room.Commands.Release(); }
+                    That((await service.MaintainMatchingAsync(now + duration - TimeSpan.FromTicks(1))).Length == 0 &&
+                        loading.Phase == PvpArenaMatchPhase.Loading, "房主缺299时截止前仍能继续连接");
+                    if (lateReport)
+                    {
+                        await room.Commands.WaitAsync();
+                        try
+                        {
+                            That(service.Connected(a, loading.Id, connected, now + duration).Length == 0 &&
+                                service.RecordResult(a, now + duration) is null, "迟到299不能触发开战或提交平局");
+                        }
+                        finally { room.Commands.Release(); }
+                    }
+                    var cancelled = await service.MaintainMatchingAsync(now + duration);
+                    That(loading.Phase == PvpArenaMatchPhase.Cancelled && loading.CommittedRecord is null &&
+                        cancelled.Length == 2 && cancelled.All(n => n.Kind == PvpArenaNoticeKind.MatchingCancelled &&
+                            n.Departure is not null && n.Recipient.Actor.Session.CanPublishPvpArenaDeparture(n.Departure)) &&
+                        room.IsEmpty && a.Phase == SessionPhase.Town && b.Phase == SessionPhase.Town,
+                        "缺299的匹配局应在本次维护直接取消离场，不能先提交平局");
+                    That((await service.MaintainMatchingAsync(now + duration)).Length == 0 &&
+                        service.Connected(a, loading.Id, connected, now + duration).Length == 0,
+                        "旧局迟到确认及重复维护不再发布通知");
+                }
 
                 pair = Pair(); entry = Enter(pair); room = entry.Room;
                 try

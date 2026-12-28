@@ -66,9 +66,19 @@ internal static class PvpArenaProjection
                 if (notice.MatchingRatings.Count != notice.Characters.Length || notice.Characters.Length != 2)
                     throw new InvalidOperationException("普通匹配初始化缺少双方真实评分");
                 Actors();
-                Post(NotiPacketType.PVP_ROOM_INFO, PvpArenaPackets.Room(notice.View), "pvp_matching_room");
+                // 41 逐席写入后才登记当前房间；用 43 在登记后触发对手加入。总力保留完整名单。
+                byte[]? route = !notice.View.IsTotal && context.PartyRelay is not null && notice.Endpoints.Length == 2
+                    ? Endpoints() : null;
+                if (route is not null) Post(NotiPacketType.USER_UDP_IP_PORT, route, "pvp_matching_endpoints");
+                Post(NotiPacketType.PVP_ROOM_INFO, RoomInfo(!notice.View.IsTotal), "pvp_matching_room");
                 context.Sender.Post(1, (ushort)CmdPacketType.ENTER_PVP_ROOM, PvpArenaPackets.Entered(notice.View),
                     "pvp_matching_entered", Current);
+                if (!notice.View.IsTotal)
+                {
+                    Post(NotiPacketType.PVP_SEAT_STATE, PvpArenaPackets.SeatList(notice.View), "pvp_matching_seats");
+                    // 装席可能重建对端，沿用本局同一份端点；26 仍在双方完成 570 后发送。
+                    if (route is not null) Post(NotiPacketType.USER_UDP_IP_PORT, route, "pvp_matching_rebind");
+                }
                 var players = characters.Select(identity => new PvpMatchingPlayer(identity.Character.Id,
                     notice.View.Members.Single(row => row.CharacterId == identity.Character.Id).Seat,
                     checked((uint)notice.MatchingRatings[identity.Character.Id].State.Rating), 0, 0, 0)).ToImmutableArray();
@@ -100,6 +110,8 @@ internal static class PvpArenaProjection
                 Post(NotiPacketType.PVP_ROOM_STATE, PvpArenaPackets.State(notice.View), "pvp_arena_started_state");
                 break;
             case PvpArenaNoticeKind.Loaded:
+                if (notice.PreviouslyLoadedPeer is { } peer)
+                    Post(NotiPacketType.COMPLETE_LOAD_PVP, PvpArenaPackets.Loaded(peer), "pvp_arena_loaded_replay");
                 Post(NotiPacketType.COMPLETE_LOAD_PVP, PvpArenaPackets.Loaded(notice.Peer), "pvp_arena_loaded");
                 if (notice.View.MatchPhase == PvpArenaMatchPhase.Fighting)
                     Post(NotiPacketType.CONNECT_P2P_PVP, [], "pvp_arena_connected_after_load");
@@ -124,11 +136,7 @@ internal static class PvpArenaProjection
                 break;
             case PvpArenaNoticeKind.Room:
                 WaitingEndpoints();
-                var room = localSeatOnly ? notice.View with
-                {
-                    Members = notice.View.Members.Where(row => row.Token == notice.Recipient.Token).ToImmutableArray()
-                } : notice.View;
-                Post(NotiPacketType.PVP_ROOM_INFO, PvpArenaPackets.Room(room), "pvp_arena_room");
+                Post(NotiPacketType.PVP_ROOM_INFO, RoomInfo(localSeatOnly), "pvp_arena_room");
                 RebindSharedRoom();
                 break;
             case PvpArenaNoticeKind.Seats:
@@ -151,6 +159,11 @@ internal static class PvpArenaProjection
                 Post(NotiPacketType.PVP_READY_STATE, PvpArenaPackets.Ready(changed.Seat, changed.Ready), "pvp_arena_ready");
                 break;
         }
+
+        byte[] RoomInfo(bool onlySelf) => PvpArenaPackets.Room(onlySelf ? notice.View with
+        {
+            Members = notice.View.Members.Where(row => row.Token == notice.Recipient.Token).ToImmutableArray()
+        } : notice.View);
 
         void WaitingEndpoints()
         {

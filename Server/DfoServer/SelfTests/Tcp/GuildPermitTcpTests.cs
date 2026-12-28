@@ -54,6 +54,12 @@ internal static class GuildPermitTcpTests
             creator.Send(0x02E3, Text("介绍文本"));
             creator.Expect(1, 0x02E3, [0x01]);
 
+            // 失败只弹具体原因，随后同一份草稿可以直接重试。
+            creator.Send(0x02E5, Permit(2, "NoSuchRole"));
+            creator.Expect(1, 0x02E5, [0, 0, 0]);
+            creator.Expect(0, 502, [0, .. Text("找不到该角色，或该角色当前没有登录。")]);
+            creator.Barrier();
+
             // ① 拒绝分支：被邀请方关窗/点拒绝（含客户端 60 秒超时自动发的 0）。
             creator.Send(0x02E5, Permit(2, "GuildInvitee"));
             invitee.Expect(0, 0x02AD, [.. Text("认证公会"), 2, .. Text("GuildMaster"), .. Text("介绍文本")]);
@@ -97,6 +103,12 @@ internal static class GuildPermitTcpTests
                 "★ 独立读库确认建会花费只扣了一次");
             That(fixture.Query("SELECT gold FROM characters WHERE id=$p0", inviteeId) is [[0L]],
                 "被邀请方不承担建会花费");
+
+            // 已入会对象：不能再收到触发「无法加入该公会」的 23，也不能多发公告。
+            creator.Send(0x02E5, Permit(2, "GuildInvitee"));
+            creator.Expect(1, 0x02E5, [0, 0, 0]);
+            creator.Expect(0, 502, [0, .. Text("该角色已经在公会中，无法作为创建成员。")]);
+            creator.Barrier();
         }
         await fixture.StopAsync();
         That(fixture.Query("PRAGMA integrity_check") is [["ok"]] && fixture.Query("SELECT count(*) FROM pragma_foreign_key_check") is [[0L]],
@@ -122,12 +134,17 @@ internal static class GuildPermitTcpTests
             var packet = peer.Read();
             if (packet.Kind == 0 && packet.Opcode == 124)            // (0,124)：EnterAsync 的最后一条
             {
-                // 入城完成后固定跟720空正文与721五槽；本组不校验内容，只消费以免污染后续应答。
-                peer.ReadWeeklyDungeon();
+                ReadTownTail(peer);
                 return;
             }
         }
         throw new InvalidOperationException("入城序列没有在预期条数内结束");
+    }
+
+    internal static void ReadTownTail(TcpPeer peer)
+    {
+        peer.ReadWeeklyDungeon();
+        if (peer.TownJump) peer.ExpectTownJump(true);
     }
 
     /// <summary>UPDATE_ITEM_LIST 差量正文里的主背包槽 0（金币）。</summary>

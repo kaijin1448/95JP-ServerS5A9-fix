@@ -351,11 +351,15 @@ internal sealed class GuildHandler(GuildDirectory directory, GuildPermitRegistry
     async Task Reject(GameConnectionContext context, CmdPacketType opcode, ushort code, string action, ushort initiator,
         string? notice = null)
     {
-        await context.Reply(opcode, Error(code), action);
-        // 客户端 0x2E5 的失败文案表只有 3/5/23 三条且都含糊（23 显示成「无法加入该公会」），
-        // 用 NOTI502 信息窗把真实原因单独告诉发起者。
-        if (notice is not null)
-            await context.NotifyNotice(ServerNoticeDisplay.Information, notice, action + "_notice", () => true);
+        if (opcode == CmdPacketType.REQUEST_GUILD_CREATE_PERMIT && notice is not null)
+        {
+            // 0x2E5 必须回失败才能复位按钮；已有具体说明时，不再触发客户端的默认弹窗。
+            bool CanSend() => context.Session.Ready && context.Session.Selected?.Id == initiator;
+            await context.Reply(ClientFailurePackets.Create(ClientGuildInviteError.SilentRejected), action, CanSend);
+            await context.NotifyNotice(ServerNoticeDisplay.Information, notice, action + "_notice", CanSend);
+        }
+        else
+            await context.Reply(opcode, Error(code), action);
         log.Write("guild_permit", new { Result = action, Initiator = initiator, Code = code });
     }
 

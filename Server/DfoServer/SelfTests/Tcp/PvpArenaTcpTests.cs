@@ -14,8 +14,8 @@ internal static class PvpArenaTcpTests
 {
     public static async Task RunAsync(ServerOptions source, string root, TcpTestResources resources)
     {
-        await RunOrdinaryAsync(source, root, resources, false);
-        await RunOrdinaryAsync(source, root, resources, true);
+        foreach (byte channelType in new byte[] { 24, 4, 13 })
+            await RunOrdinaryAsync(source, root, resources, channelType);
         await PvpTotalTeamTcpTests.RunAsync(source, root, resources);
         await PvpMatchingTcpTests.RunAsync(source, root, resources);
         await PvpTotalBattleTcpTests.RunAsync(source, root, resources);
@@ -33,12 +33,13 @@ internal static class PvpArenaTcpTests
         That(position.Length == 9 && U16(position) == id, "同屏位置绑定原角色");
     }
 
-    static async Task RunOrdinaryAsync(ServerOptions source, string root, TcpTestResources resources, bool ordinaryChannel)
+    static async Task RunOrdinaryAsync(ServerOptions source, string root, TcpTestResources resources, byte channelType)
     {
+        bool ordinaryChannel = channelType == 4;
         PvpRatingTests.RunResources(resources.Archive);
         // 固定当日UTC零点，全部推进最多555秒，不跨越UTC+8的06:00日切；屏障仍逐包严格核验。
         var clock = new Inventory.DailyBoosterTestClock(new DateTimeOffset(DateTimeOffset.UtcNow.UtcDateTime.Date, TimeSpan.Zero));
-        await using var f = new TcpTestFixture(source, Path.Combine(root, ordinaryChannel ? "pvp-ordinary" : "pvp-arena"), resources: resources, clock: clock);
+        await using var f = new TcpTestFixture(source, Path.Combine(root, $"pvp-manual-{channelType}"), resources: resources, clock: clock);
         var repository = new CharacterRepository(f.Database, resources.Quests);
         Console.WriteLine("PVP fixture: repository initialized");
         var growth = SelfTestCatalogs.Growth(resources.Archive, resources.Learning);
@@ -47,10 +48,10 @@ internal static class PvpArenaTcpTests
         Console.WriteLine("PVP fixture: characters prepared");
         await f.StartAsync();
         var endpoints = ChannelTcpTests.Endpoints(f);
-        byte pvp = ordinaryChannel ? (byte)51 : ChannelTcpTests.PvpChannelNumber(f);
+        byte pvp = channelType switch { 4 => 51, 13 => 55, _ => ChannelTcpTests.PvpChannelNumber(f) };
         int battleSeconds = ordinaryChannel ? 180 : 240;
         using var host = Open(f, "arena-tcp-host", gamePort: endpoints[pvp], channelNumber: pvp);
-        That(host.LoginEndpoint[3] == (ordinaryChannel ? 4 : 24), "手动决斗入口LOGIN保留普通4或传统24的实际类型");
+        That(host.LoginEndpoint[3] == channelType, "手动房 LOGIN 保留普通4、自由13、传统24的实际类型");
         host.Select(prepared: true);
         host.Barrier();
         using var guest = Open(f, "arena-tcp-guest", gamePort: endpoints[pvp], channelNumber: pvp);
@@ -74,8 +75,11 @@ internal static class PvpArenaTcpTests
         WaitingPlayer(host, host.Id);
         byte[] created = host.Expect(0, 41).Body;
         ushort room = U16(created, 2);
-        Room(created, room, 1, 0, 0, (0, host.Id, 0));
-        Room(guest.Expect(0, 41).Body, room, 1, 0, 0, (0, host.Id, 0));
+        // 请求里的 0 是随机地图行；服务端建房时固定成实体序号，41/42/45 全程一致。
+        ushort createdMap = U16(created, 7);
+        That(createdMap is >= 1 and <= 5, "随机地图序号在建房时固定为实体序号");
+        Room(created, room, 1, 0, createdMap, (0, host.Id, 0));
+        Room(guest.Expect(0, 41).Body, room, 1, 0, createdMap, (0, host.Id, 0));
         guest.Send(51, Build(w => { w.Write(room); w.Write((byte)0); }));
         guest.Expect(1, 51, [0, 4, 0]);
         guest.Send(51, Build(w => { w.Write(room); w.Write((byte)1); w.Write(1u); w.Write((byte)'x'); }));
@@ -87,7 +91,7 @@ internal static class PvpArenaTcpTests
         Actor(guest, guest.Id);
         WaitingPlayer(guest, host.Id);
         WaitingPlayer(guest, guest.Id);
-        Room(guest.Expect(0, 41).Body, room, 1, 0, 0, (1, guest.Id, 0));
+        Room(guest.Expect(0, 41).Body, room, 1, 0, createdMap, (1, guest.Id, 0));
         guest.Expect(1, 51, new byte[] { 1, 0, 100, 0, 100, 0, 100, 0, 100, 0, 100, 0, 100, 0, 100, 0, 100 });
         Seats(guest, room, 1, (0, host.Id, 0), (1, guest.Id, 0));
         Ready(guest, 0, false); Ready(guest, 1, false);
@@ -115,32 +119,34 @@ internal static class PvpArenaTcpTests
         host.Send(54, [3]);
         foreach (var peer in new[] { host, guest })
         {
-            State(peer, room, 1, 0, 0, 3);
+            State(peer, room, 1, 0, createdMap, 3);
             Seats(peer, room, 3, (0, host.Id, 1), (1, guest.Id, 2));
             Ready(peer, 0, false); Ready(peer, 1, false);
         }
         host.Send(54, [0]);
         foreach (var peer in new[] { host, guest })
         {
-            State(peer, room, 1, 0, 0, 1);
+            State(peer, room, 1, 0, createdMap, 1);
             Seats(peer, room, 1, (0, host.Id, 0), (1, guest.Id, 0));
             Ready(peer, 0, false); Ready(peer, 1, false);
         }
         guest.Send(53, [1]);
         Ready(guest, 1, true); Ready(host, 1, true);
-        guest.Send(59, [1, 0]);
+        // 随机建房也可能已抽到 1；重选原图不会产生 42，权限和换图都要用不同的目标图验证。
+        byte changedMap = createdMap == 1 ? (byte)2 : (byte)1;
+        guest.Send(59, [changedMap, 0]);
         guest.Barrier(); host.Barrier();
-        host.Send(59, [1, 0]);
+        host.Send(59, [changedMap, 0]);
         foreach (var peer in new[] { host, guest })
         {
-            State(peer, room, 1, 0, 1, 1);
+            State(peer, room, 1, 0, changedMap, 1);
             Seats(peer, room, 1, (0, host.Id, 0), (1, guest.Id, 0));
             Ready(peer, 0, false); Ready(peer, 1, false);
         }
         host.Send(54, [2]);
         foreach (var peer in new[] { host, guest })
         {
-            State(peer, room, 1, 0, 1, 2);
+            State(peer, room, 1, 0, changedMap, 2);
             Seats(peer, room, 2, (0, host.Id, 1), (1, guest.Id, 2));
             Ready(peer, 0, false); Ready(peer, 1, false);
         }
@@ -158,8 +164,8 @@ internal static class PvpArenaTcpTests
         {
             StartAssembly(peer, host.Id, guest.Id);
             Ready(peer, 0, false); Ready(peer, 3, false);
-            peer.Expect(0, 45, [1, 2]);
-            State(peer, room, 2, 0, 1, 2);
+            peer.Expect(0, 45, [changedMap, 2]);
+            State(peer, room, 2, 0, changedMap, 2);
         }
         if (!ordinaryChannel) clock.Advance(TimeSpan.FromSeconds(35));
         else guest.Send(55, Death(guest.Id, host.Id));
@@ -214,7 +220,7 @@ internal static class PvpArenaTcpTests
         That(f.Query("SELECT result_json FROM pvp_arena_match_results").Select(row =>
                 JsonSerializer.Deserialize<PvpArenaResultRecord>((string)row[0])!).Count(row =>
                 row.Participants.All(player => player.Outcome == (ordinaryChannel ? PvpArenaOutcome.Cancelled : PvpArenaOutcome.Draw))) == 1,
-            "无人上报时普通房按加载超时取消，传统房只在战斗及报告宽限到期后按平局结束");
+            "无人上报时普通房按加载超时取消，自由和传统房只在战斗及报告宽限到期后按平局结束");
         host.Send(57); Returned(); guest.Send(57); Returned();
         StartAnother(); LoadAll();
         uint[] scores = new uint[8]; scores[0] = 20; scores[3] = 100;
@@ -240,15 +246,15 @@ internal static class PvpArenaTcpTests
         host.Send(57); guest.Send(57); host.Barrier(); guest.Barrier();
         host.Send(13);
         Left(host, room, 2, 0);
-        State(guest, room, 1, 3, 1, 2);
+        State(guest, room, 1, 3, changedMap, 2);
         Seats(guest, room, 2, (3, guest.Id, 2));
         Ready(guest, 3, false);
-        Room(host.Expect(0, 41).Body, room, 2, 3, 1, (3, guest.Id, 2));
+        Room(host.Expect(0, 41).Body, room, 2, 3, changedMap, (3, guest.Id, 2));
         guest.Send(52, [3, 254]);
         Left(guest, room, 2, 3);
-        State(host, room, 0, 255, 1, 2);
+        State(host, room, 0, 255, changedMap, 2);
         // 客人进房后目录不再刷新；删除通知沿用他在大厅最后收到的目录字段。
-        State(guest, room, 0, 255, 0, 1);
+        State(guest, room, 0, 255, createdMap, 1);
         host.Barrier(); guest.Barrier();
         That(before == StableCharacters() && beforeItems == OtherItems(), "决斗保持角色位置、钱包及非证明物品完整状态");
         foreach (var peer in new[] { host, guest })
@@ -310,7 +316,7 @@ internal static class PvpArenaTcpTests
             {
                 StartAssembly(peer, host.Id, guest.Id);
                 Ready(peer, 0, false); Ready(peer, 3, false);
-                peer.Expect(0, 45, [1, 2]); State(peer, room, 2, 0, 1, 2);
+                peer.Expect(0, 45, [changedMap, 2]); State(peer, room, 2, 0, changedMap, 2);
             }
         }
 
@@ -330,7 +336,7 @@ internal static class PvpArenaTcpTests
         {
             foreach (var peer in new[] { host, guest })
             {
-                State(peer, room, 1, 0, 1, 2);
+                State(peer, room, 1, 0, changedMap, 2);
                 Seats(peer, room, 2, (0, host.Id, 1), (3, guest.Id, 2));
                 Ready(peer, 0, false); Ready(peer, 3, false);
             }
@@ -375,11 +381,18 @@ internal static class PvpArenaTcpTests
         That((await NativeFrame.ReadAsync(first.GetStream(), timeout.Token)).Body.SequenceEqual(ack), "Native 独立 ACK");
     }
 
-    internal static void StartAssembly(TcpPeer peer, ushort first, ushort second)
+    internal static void StartAssembly(TcpPeer peer, ushort first, ushort second, int? relayPort = null)
     {
         Actor(peer, first); Actor(peer, second);
         WaitingPlayer(peer, first); WaitingPlayer(peer, second);
-        peer.Expect(0, 11, [0]);
+        if (relayPort is { } port)
+        {
+            byte[] body = peer.Expect(0, 11).Body;
+            That(body.Length == 45 && body[0] == 2 && new[] { 11, 33 }.All(at =>
+                System.Buffers.Binary.BinaryPrimitives.ReadUInt16BigEndian(body.AsSpan(at)) == port),
+                "无双开战时两端使用真实房间中继");
+        }
+        else peer.Expect(0, 11, [0]);
         peer.Expect(0, 26, [0]);
     }
 
@@ -472,7 +485,7 @@ internal static class PvpArenaTcpTests
         }));
     }
 
-    static void Seats(TcpPeer peer, ushort room, byte mode, params (byte Seat, ushort Id, byte State)[] members) =>
+    internal static void Seats(TcpPeer peer, ushort room, byte mode, params (byte Seat, ushort Id, byte State)[] members) =>
         peer.Expect(0, 43, Build(w =>
         {
             w.Write(room); w.Write(mode); w.Write((byte)8);

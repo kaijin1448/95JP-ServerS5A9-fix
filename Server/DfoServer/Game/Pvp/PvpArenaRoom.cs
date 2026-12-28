@@ -51,6 +51,8 @@ internal sealed class PvpArenaRoom
     public PvpMatchingLoad? MatchingLoad { get; }
     public bool IsMatching => MatchingLoad is not null;
     public bool IsTotal => MatchingLoad?.Members[0].IsTotal == true;
+    public bool HasCancelledOrdinaryMatching => IsMatching && !IsTotal &&
+        Match is { Phase: PvpArenaMatchPhase.Cancelled, CommittedRecord: null };
     public bool IsEmpty => members.Count == 0;
     public bool IsPlaying => Match?.Phase is PvpArenaMatchPhase.Loading or PvpArenaMatchPhase.Fighting or PvpArenaMatchPhase.Selecting;
 

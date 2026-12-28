@@ -24,7 +24,10 @@ internal static class LevelUpTicketPackets
         int tp = source.Growth.Learning.Trees.Single(tree=>tree.Context==source.Growth.Learning.ActiveContext).Tp -
             source.Growth.Before.Trees.Single(tree=>tree.Context==source.Growth.Before.ActiveContext).Tp;
         BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(10), checked((ushort)tp));
-        return body;
+        // 升级券尾部追加升级前后等级：配套客户端补丁用它拼「Lv.X -> Lv.Y」；未打补丁的旧客户端只读前 12 字节，多出的会被忽略。
+        return source.Kind == LevelUpConsumableKind.Ticket
+            ? [.. body, source.Growth.PreviousLevel, source.Growth.TargetLevel]
+            : body;
     }
 
     public static byte[] Rejected() => [0,99,0];

@@ -13,7 +13,7 @@ internal sealed partial class PvpArenaService
         {
             PruneMatching();
             pending = rooms.SnapshotValues().Where(room => NeedsCleanup(room) || room.Match?.HasExpiredClock(now) == true ||
-                room.Match?.HasExpiredReturn(now) == true || NeedsRecord(room) || NeedsRating(room) || NeedsResult(room)).ToArray();
+                room.Match?.HasExpiredReturn(now) == true || WaitingForRelay(room) || NeedsRecord(room) || NeedsRating(room) || NeedsResult(room)).ToArray();
         }
         var notices = new List<PvpArenaNotice>();
         foreach (var room in pending)
@@ -23,11 +23,23 @@ internal sealed partial class PvpArenaService
             try
             {
                 bool cleanup;
-                lock (gate) cleanup = Registered(room) && NeedsCleanup(room);
-                if (cleanup) notices.AddRange(CancelMatchingRoom(room, now));
                 lock (gate)
-                    if (Registered(room) && room.Match?.ExpireClock(now) == true && room.IsTotal)
+                {
+                    if (!Registered(room)) continue;
+                    // 应答可能晚于第二个 298；仍在房间门禁中推进，只广播一次 282。
+                    if (TryConfirmRelay(room, now))
+                        notices.AddRange(Notices(room, room.View()).Select(notice => notice with
+                            { Kind = PvpArenaNoticeKind.Connected, Characters = [] }));
+                    if (room.Match?.ExpireClock(now) == true && room.IsTotal)
                         notices.AddRange(Notices(room, room.View()).Select(notice => notice with { Kind = PvpArenaNoticeKind.TotalProgress }));
+                    // ExpireClock 本身可取消加载，须在本轮提交结果前处理。
+                    cleanup = NeedsCleanup(room) || room.HasCancelledOrdinaryMatching;
+                }
+                if (cleanup)
+                {
+                    notices.AddRange(CancelMatchingRoom(room, now));
+                    continue;
+                }
                 {
                     PvpArenaMembership[] recipients;
                     lock (gate) recipients = Registered(room) && (NeedsRecord(room) || NeedsRating(room))

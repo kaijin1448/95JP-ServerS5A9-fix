@@ -1,3 +1,18 @@
+CREATE TABLE account_stats_daily(
+  account TEXT NOT NULL, character_id INTEGER NOT NULL, character_name TEXT NOT NULL,
+  day TEXT NOT NULL, metric TEXT NOT NULL, source TEXT NOT NULL, amount INTEGER NOT NULL CHECK(amount>0),
+  PRIMARY KEY(account,character_id,day,metric,source));
+CREATE TABLE account_stats_receipts(
+  account TEXT NOT NULL, event_id TEXT NOT NULL, PRIMARY KEY(account,event_id));
+CREATE TABLE character_daily_activity(
+  account TEXT NOT NULL, character_id INTEGER NOT NULL, day INTEGER NOT NULL,
+  points INTEGER NOT NULL DEFAULT 0 CHECK(points>=0), done INTEGER NOT NULL DEFAULT 0 CHECK(done BETWEEN 0 AND 255),
+  claimed INTEGER NOT NULL DEFAULT 0 CHECK(claimed BETWEEN 0 AND 7),
+  progress_1 INTEGER NOT NULL DEFAULT 0 CHECK(progress_1>=0), progress_2 INTEGER NOT NULL DEFAULT 0 CHECK(progress_2>=0),
+  progress_3 INTEGER NOT NULL DEFAULT 0 CHECK(progress_3>=0), progress_4 INTEGER NOT NULL DEFAULT 0 CHECK(progress_4>=0),
+  progress_5 INTEGER NOT NULL DEFAULT 0 CHECK(progress_5>=0), progress_6 INTEGER NOT NULL DEFAULT 0 CHECK(progress_6>=0),
+  progress_7 INTEGER NOT NULL DEFAULT 0 CHECK(progress_7>=0), progress_8 INTEGER NOT NULL DEFAULT 0 CHECK(progress_8>=0),
+  updated_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(account,character_id));
 CREATE TABLE character_dungeon_tournament_rewards(
           character_id INTEGER NOT NULL,account TEXT NOT NULL,instance_id TEXT NOT NULL,
           plan_json TEXT NOT NULL CHECK(json_valid(plan_json) AND json_type(plan_json)='object'),

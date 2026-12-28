@@ -1,4 +1,6 @@
 using System.Buffers.Binary;
+using System.Net;
+using System.Net.Sockets;
 using System.Text.Json;
 using DfoServer.Game.Accounts;
 using DfoServer.Game.Characters;
@@ -14,7 +16,16 @@ internal static class PvpMatchingTcpTests
 {
     public static async Task RunAsync(ServerOptions source, string root, TcpTestResources resources)
     {
-        await using var f = new TcpTestFixture(source, Path.Combine(root, "pvp-matching"), resources: resources);
+        await RunPairAsync(source, root, resources, relay: false);
+        await RunPairAsync(source, root, resources, relay: true);
+    }
+
+    static async Task RunPairAsync(ServerOptions source, string root, TcpTestResources resources, bool relay)
+    {
+        var clock = new Inventory.DailyBoosterTestClock(new DateTimeOffset(DateTimeOffset.UtcNow.UtcDateTime.Date, TimeSpan.Zero));
+        int? port = relay ? PartyRelayTests.FreeBase(1) : null;
+        await using var f = new TcpTestFixture(source, Path.Combine(root, relay ? "pvp-matching-relay" : "pvp-matching"),
+            resources: resources, clock: clock, partyRelayPort: port);
         var repository = new CharacterRepository(f.Database, resources.Quests);
         var growth = SelfTestCatalogs.Growth(resources.Archive, resources.Learning);
         using (var owner = new AccountOwners().Acquire("matching-tcp-a", () => { })) Seed(owner, "MatchingTCPA");
@@ -85,27 +96,64 @@ internal static class PvpMatchingTcpTests
         replacementB.Select(prepared: true, presentTownPeers: [a.Id]); replacementB.Barrier();
         b = replacementB;
         PvpArenaTcpTests.TownPeer(a, b.Id); a.Barrier();
+        if (relay)
+        {
+            byte[] endpoint = Build(w =>
+            {
+                w.Write((byte)5); w.Write(0x0100007Fu); w.Write(0x0100007Fu);
+                w.Write((ushort)29648); w.Write(512u);
+            });
+            a.Send(2, endpoint); b.Send(2, endpoint); a.Barrier(); b.Barrier();
+        }
         a.Send(520, Queue()); a.Expect(1, 520, [1, 1, 0, 0, 0]);
         b.Send(520, Queue()); b.Expect(1, 520, [1, 1, 0, 0, 0]);
-        var second = Paired(a);
-        That(second == Paired(b) && second.Token != interrupted.Token, "断线重连后使用新预约和原角色真实评分");
+        var stalled = Paired(a, relay);
+        That(stalled == Paired(b, relay) && stalled.Token != interrupted.Token, "断线重连后使用新预约和原角色真实评分");
+        if (port is { } stalledPort) await ExchangeAsync(stalledPort, validReply: false);
+        a.Send(570, Build(w => w.Write(stalled.Token)));
+        b.Send(570, Build(w => w.Write(stalled.Token)));
+        foreach (var peer in new[] { a, b })
+        {
+            peer.Expect(0, 506, [2]);
+            PvpArenaTcpTests.StartAssembly(peer, a.Id, b.Id, port);
+            peer.Expect(0, 44, [0, 0]); peer.Expect(0, 44, [1, 0]);
+            peer.Expect(0, 45); peer.Expect(0, 42);
+        }
+        b.Send(298);
+        foreach (var peer in new[] { a, b }) peer.Expect(0, 281, Build(w => w.Write(b.Id)));
+        b.Send(299, Connections()); b.Barrier();
+        a.Send(298);
+        a.Expect(0, 281, Build(w => w.Write(b.Id)));
+        foreach (var peer in new[] { a, b }) peer.Expect(0, 281, Build(w => w.Write(a.Id)));
+        a.Send(110); b.Send(110); a.Barrier(); b.Barrier();
+        clock.Advance(TimeSpan.FromSeconds(30));
+        foreach (var peer in new[] { a, b })
+        {
+            peer.Expect(0, 506, [3]);
+            PvpArenaTcpTests.Left(peer, stalled.Room, 1, peer == a ? (byte)0 : (byte)1);
+        }
+        That(f.Query("SELECT count(*) FROM pvp_arena_match_results")[0][0] is 0L &&
+            f.Query("SELECT count(*) FROM character_pvp_rating_claims")[0][0] is 0L,
+            "单侧299、心跳和不匹配的中继应答不得开战或写入评分");
+        a.Send(520, Queue()); a.Expect(1, 520, [1, 1, 0, 0, 0]);
+        b.Send(520, Queue()); b.Expect(1, 520, [1, 1, 0, 0, 0]);
+        var second = Paired(a, relay);
+        That(second == Paired(b, relay) && second.Token != stalled.Token, "连接超时双方可用新预约重排");
+        if (port is { } relayPort) await ExchangeAsync(relayPort, validReply: true);
+        if (!relay) { a.Send(299, Connections()); a.Barrier(); }
+        a.Send(570, Build(w => w.Write(stalled.Token)));
         a.Send(570, Build(w => w.Write(interrupted.Token)));
         a.Send(570, Build(w => w.Write(first.Token)));
         a.Send(570, Build(w => w.Write(second.Token)));
         a.Send(570, Build(w => w.Write(second.Token)));
         a.Barrier(); b.Barrier();
         b.Send(570, Build(w => w.Write(second.Token)));
-        byte? battleMap = null;
         foreach (var peer in new[] { a, b })
         {
             peer.Expect(0, 506, [2]);
-            PvpArenaTcpTests.StartAssembly(peer, a.Id, b.Id);
+            PvpArenaTcpTests.StartAssembly(peer, a.Id, b.Id, port);
             peer.Expect(0, 44, [0, 0]); peer.Expect(0, 44, [1, 0]);
-            var start = peer.Expect(0, 45).Body;
-            That(start.Length == 2 && start[1] == 1 && start[0] is >= 1 and <= 5 &&
-                (second.Map == 0 || start[0] == second.Map) && (battleMap is null || start[0] == battleMap),
-                "匹配开战固定实体地图，双方一致");
-            battleMap = start[0];
+            peer.Expect(0, 45, [checked((byte)second.Map), 1]);
             peer.Expect(0, 42, Build(w =>
             { w.Write(second.Room); w.Write((byte)2); w.Write((byte)0); w.Write(second.Map); w.Write((byte)1); w.Write(0u); }));
         }
@@ -113,12 +161,23 @@ internal static class PvpMatchingTcpTests
         a.Send(521, [1, 0, 0]); a.Expect(1, 521, [0, 0x17, 0]);
         a.Send(298);
         a.Expect(0, 281, Build(w => w.Write(a.Id))); b.Expect(0, 281, Build(w => w.Write(a.Id)));
-        a.Send(299, Connections()); b.Send(299, Connections()); a.Barrier(); b.Barrier();
+        if (!relay) { a.Send(299, Connections()); b.Send(299, Connections()); }
+        a.Barrier(); b.Barrier();
         b.Send(298);
-        foreach (var peer in new[] { a, b })
+        b.Expect(0, 281, Build(w => w.Write(a.Id)));
+        foreach (var peer in new[] { a, b }) peer.Expect(0, 281, Build(w => w.Write(b.Id)));
+        if (relay)
         {
-            peer.Expect(0, 281, Build(w => w.Write(b.Id))); peer.Expect(0, 282, []);
+            // 无双双方均无 299。跨过旧加载期限后仍须能击杀并只结算一次。
+            foreach (int seconds in new[] { 9, 10, 10 })
+            {
+                clock.Advance(TimeSpan.FromSeconds(seconds));
+                a.Send(110); b.Send(110);
+            }
+            clock.Advance(TimeSpan.FromSeconds(2));
         }
+        foreach (var peer in new[] { a, b }) peer.Expect(0, 282, []);
+        if (relay) { a.Send(299, Connections()); b.Send(299, Connections()); a.Barrier(); b.Barrier(); }
         b.Send(55, Build(w =>
         { w.Write(b.Id); w.Write(a.Id); w.Write((byte)0); w.Write((ushort)0); w.Write(0u); }));
         a.Expect(0, 46, [1, 0]); b.Expect(0, 46, [1, 0]);
@@ -162,16 +221,46 @@ internal static class PvpMatchingTcpTests
         That(f.Query("SELECT count(*) FROM character_pvp_rating_claims WHERE receipt_json IS NOT NULL")[0][0] is 2L &&
             assets == f.Snapshot(), "重复返回及再次排队不重复消费原局评分或改变角色资产");
 
-        (ushort Room, ushort Map, uint Token) Paired(TcpPeer peer)
+        async Task ExchangeAsync(int relayPort, bool validReply)
+        {
+            // 12:20 先学习两端来源，才有双方 570/298。应答为合成数据，线上只记录了改写计数。
+            using var host = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+            using var guest = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+            var target = new IPEndPoint(IPAddress.Loopback, relayPort);
+            using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            guest.Send(PartyRelayTests.CheckConnect(1, b.Id, 3), target);
+            host.Send(PartyRelayTests.CheckConnect(0, a.Id, 3), target);
+            Bytes((await guest.ReceiveAsync(stop.Token)).Buffer, PartyRelayTests.CheckConnect(0, a.Id, 0), "客席收到本局初查");
+            byte[] ack = [0, 1, 7, 0, 0, 0, 0, 0];
+            byte[] reply = PartyRelayTests.CheckConnect(1, b.Id, 1);
+            if (!validReply)
+            {
+                guest.Send(PartyRelayTests.CheckOnRoute(1, b.Id, 1, route: 0), target);
+                await host.ReceiveAsync(stop.Token);
+                guest.Send(PartyRelayTests.CheckConnect(1, a.Id, 1), target);
+                await host.ReceiveAsync(stop.Token);
+                guest.Send(PartyRelayTests.CheckConnect(0, b.Id, 1), target);
+                await host.ReceiveAsync(stop.Token);
+                reply[12] ^= 1;
+            }
+            byte[] merged = [..ack, ..reply];
+            guest.Send(merged, target);
+            Bytes((await host.ReceiveAsync(stop.Token)).Buffer, merged, "合并 ACK 和应答仍逐字转发");
+        }
+
+        (ushort Room, ushort Map, uint Token) Paired(TcpPeer peer, bool routed = false)
         {
             foreach (ushort id in new[] { a.Id, b.Id })
             {
                 var actor = peer.Expect(0, 2).Body;
                 That(actor[0] == 0 && U16(actor, 121) == id, "匹配房间先发布双方真实Actor");
             }
+            var endpoints = routed ? peer.Expect(0, 11).Body : null;
             byte[] room = peer.Expect(0, 41).Body;
             ushort idRoom = U16(room, 2), map = U16(room, 7);
             peer.Expect(1, 51, [1, 0, 100, 0, 100, 0, 100, 0, 100, 0, 100, 0, 100, 0, 100, 0, 100]);
+            PvpArenaTcpTests.Seats(peer, idRoom, 1, (0, a.Id, 0), (1, b.Id, 0));
+            if (endpoints is not null) peer.Expect(0, 11, endpoints);
             byte[] players = peer.Expect(0, 504).Body;
             uint token = BinaryPrimitives.ReadUInt32LittleEndian(players.AsSpan(1));
             Bytes(players, Build(w =>
@@ -180,9 +269,18 @@ internal static class PvpMatchingTcpTests
                 foreach (var row in new[] { (a.Id, (byte)0), (b.Id, (byte)1) })
                 { w.Write(row.Id); w.Write(row.Item2); w.Write(900u); w.Write((byte)0); w.Write(0u); w.Write((byte)0); }
             }), "504逐字节核对原预约、真实UID、双方位置及实际初始显示分，徽章0不绘制");
-            That(U16(room, 0) == 1 && room[4] == 1 && room[5] == 1 && room[6] == 0 && room[9] == 1 &&
-                U16(room, 11) == a.Id && U16(room, 14) == b.Id && token != 0,
-                "匹配初始化为真实私有个人房间，不依赖手动建房回执");
+            That(room.Length == 39 && U16(room) == 1 && room[4] == 1 && room[5] == 1 && room[6] == 0 &&
+                map is >= 1 and <= 5 && room[9] == 1 && token != 0,
+                "普通匹配首个41包含真实地图、房主席和个人模式，504携带有效预约");
+            Bytes(room.AsSpan(10, 24), Build(w =>
+            {
+                int own = peer == a ? 0 : 1;
+                for (int seat = 0; seat < 8; seat++)
+                {
+                    w.Write(seat == own ? (byte)0 : byte.MaxValue);
+                    w.Write(seat == own ? peer.Id : ushort.MaxValue);
+                }
+            }), "两端首次41只装原位本人，51后用43补齐与504相同的对手");
             peer.Expect(0, 505, []);
             return (idRoom, map, token);
         }

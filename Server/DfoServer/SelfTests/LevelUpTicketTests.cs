@@ -1,4 +1,4 @@
-using System.Collections.Immutable;
+﻿using System.Collections.Immutable;
 using DfoServer.Game.Characters;
 using DfoServer.Game.Inventory.Models;
 using DfoServer.Game.Quests;
@@ -93,8 +93,8 @@ internal static class LevelUpTicketTests
                 "升级到4后只完成低一级主线，不额外清普通支线或当前等级任务");
             var gain = checked((uint)(growth.GetLevelStartExperience(4)-before.Learning.Experience));
             Bytes(LevelUpTicketPackets.Used(source),TcpPeer.Build(w=>
-            { w.Write((byte)1);w.Write((ushort)65);w.Write((byte)0);w.Write(gain);w.Write((ushort)growth.GetSpDelta(3,4));w.Write((ushort)0); }),
-                "418完整12字节携带源容器Main0及实际成长差额，不套用30的效果种类1");
+            { w.Write((byte)1);w.Write((ushort)65);w.Write((byte)0);w.Write(gain);w.Write((ushort)growth.GetSpDelta(3,4));w.Write((ushort)0);w.Write((byte)3);w.Write((byte)4); }),
+                "418正文12字节后追加升级前后等级（配套客户端补丁），不套用30的效果种类1");
             TestCheck.Reject<InvalidDataException>(() => LevelUpTicketPackets.Used(source with
                 { Item = source.Item with { Position = new(InventoryListType.PersonalCargo, 1) } }),
                 "升级券只能确认实际Main源，不能错误确认仓库道具");

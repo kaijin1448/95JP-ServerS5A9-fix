@@ -78,6 +78,12 @@ internal sealed partial class CharacterRepository : IAntonRaidLifecycleStore
                 (candidate.Phase == 1 ? ",clear_week=$clear" : "") +
                 $" WHERE character_id=$id AND account=$account AND instance_id=$instance AND raid_type=0 AND {prefix}_event IS NULL";
             if (command.ExecuteNonQuery() != 1) throw new InvalidOperationException("安徒恩阶段条件提交未命中原身份");
+            if (counts)
+            {
+                ApplyActiveness(db, tx, member.Account, member.Character, 4, 1, candidate.Anchor);
+                AddAccountStat(db, tx, member.Account, member.Character, "raid", 1, "raid",
+                    FormattableString.Invariant($"raid:{candidate.Instance:N}:{candidate.Event:N}:{member.Character}"));
+            }
             result.Add(receipt);
         }
         if (candidate.Phase == 1 && !candidate.TimedOut)

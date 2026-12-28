@@ -64,7 +64,7 @@ internal static class GuildPermitSequentialTcpTests
         {
             Enter(invitee, pendingPermit: true);
             invitee.Expect(0, 0x02AD, [.. Text("顺序公会"), 2, .. Text("SeqMaster"), .. Text("顺序介绍")]);
-            invitee.ReadWeeklyDungeon();
+            GuildPermitTcpTests.ReadTownTail(invitee);
             invitee.Send(0x02E6, [0x00]);
             invitee.Expect(1, 0x02E6, [0x00, 0x22, 0x00]);
         }
@@ -90,7 +90,7 @@ internal static class GuildPermitSequentialTcpTests
         {
             Enter(invitee, pendingPermit: true);
             invitee.Expect(0, 0x02AD, [.. Text("顺序公会"), 5, .. Text("SeqMaster"), .. Text("顺序介绍")]);
-            invitee.ReadWeeklyDungeon();
+            GuildPermitTcpTests.ReadTownTail(invitee);
             invitee.Send(0x02E6, [0x01]);
             invitee.Expect(1, 0x02E6, [0x01]);
             GuildPermitTests.Entered(invitee.Expect(0, 58).Body, checked((ushort)inviteeId), "顺序公会", "SeqInvitee");
@@ -128,8 +128,7 @@ internal static class GuildPermitSequentialTcpTests
     /// 选角并消费整段入城序列，读到入城最后一条 `NOTI 124 ENTER_GAMEWORLD_COMPLETE` 为止；
     /// 认证补投的 `NOTI 0x2AD` 在该序列之后，由调用方按需读取（没有申请时用 <see cref="Barriered"/> 断言没有多余包）。
     /// 与 `guild-permit` 组同一手法：不依赖共享夹具的期望表。
-    /// 入城完成后固定跟720空正文与721五槽；有补投弹窗时0x2AD先到，调用方读弹窗后再调用
-    /// <see cref="TcpPeer.ReadWeeklyDungeon"/>。
+    /// 有补投弹窗时 0x2AD 先到，调用方读弹窗后再用 <see cref="GuildPermitTcpTests.ReadTownTail"/> 核对入城尾包。
     /// </summary>
     static void Enter(TcpPeer peer, ushort slot = 0, bool pendingPermit = false, bool guildMember = false)
     {
@@ -141,7 +140,7 @@ internal static class GuildPermitSequentialTcpTests
             if (packet.Kind == 0 && packet.Opcode == 124)            // (0,124)：EnterAsync 的最后一条
             {
                 if (pendingPermit) return;
-                peer.ReadWeeklyDungeon();
+                GuildPermitTcpTests.ReadTownTail(peer);
                 // 公会成员入城尾部固定补发被动属性（守护石1276），按真实账本核验而不是留给屏障。
                 if (guildMember) peer.CheckGuildPassiveBuffs(peer.Expect(0, 487));
                 return;

@@ -510,6 +510,10 @@ internal sealed partial class CharacterRepository
         command.Parameters.AddWithValue("$cloneTitleBefore", current.CloneTitleItemId);
         if (command.ExecuteNonQuery() != 1)
             throw new InvalidOperationException("Character revision or owner changed");
+        long goldDelta = (long)plan.After.Gold - current.Inventory.Gold;
+        if (goldDelta != 0)
+            AddAccountStat(db, transaction, owner.Account, expected.Id,
+                goldDelta > 0 ? "gold_in" : "gold_out", Math.Abs(goldDelta), plan.Reason);
         if (plan.Before.CubeContract != plan.After.CubeContract)
         {
             using var cube = db.CreateCommand();
@@ -752,12 +756,23 @@ internal sealed partial class CharacterRepository
         };
     }
 
-    static InventorySnapshot WriteInventory(SqliteConnection db, SqliteTransaction transaction, AccountOwners.Lease owner,
+    InventorySnapshot WriteInventory(SqliteConnection db, SqliteTransaction transaction, AccountOwners.Lease owner,
         ushort characterId, InventoryPlan plan, InventorySnapshot after, IReadOnlySet<long>? mailRetained = null,
         IReadOnlyDictionary<long, InventoryItem>? incoming = null)
     {
         var before = plan.Before;
         string reason = plan.Reason;
+        if (reason == "magic_box_open")
+        {
+            int beforeBoxes = before.Items.Where(item => item.Core.ItemId == 2682272).Sum(item => item.Core.Count);
+            int afterBoxes = after.Items.Where(item => item.Core.ItemId == 2682272).Sum(item => item.Core.Count);
+            int opened = beforeBoxes - afterBoxes;
+            if (opened > 0)
+            {
+                ApplyActiveness(db, transaction, owner.Account, characterId, 5, opened, DateTimeOffset.UtcNow);
+                AddAccountStat(db, transaction, owner.Account, characterId, "lucky", opened, "seria");
+            }
+        }
         var slots = plan.ChangedSlots;
         if (slots.IsEmpty) return after;
         var changed = slots.ToHashSet();
@@ -810,6 +825,7 @@ internal sealed partial class CharacterRepository
                     command.ExecuteNonQuery();
                 }
                 updated[i] = item;
+                RecordAccountStatsEquipment(db, transaction, owner, characterId, item, reason);
             }
             else
             {

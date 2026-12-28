@@ -19,6 +19,7 @@ internal sealed record PvpArenaNotice(PvpArenaMembership Recipient, PvpArenaRoom
     public PvpArenaNoticeKind Kind { get; init; } = PvpArenaNoticeKind.Room;
     public byte ReadySeat { get; init; }
     public ushort Peer { get; init; }
+    public ushort? PreviouslyLoadedPeer { get; init; }
     public byte VictimSeat { get; init; }
     public byte KillerSeat { get; init; } = byte.MaxValue;
     public uint MatchingId { get; init; }

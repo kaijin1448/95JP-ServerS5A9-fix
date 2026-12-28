@@ -50,5 +50,9 @@ internal sealed class LevelUpTicketProjection(InventoryProjection inventory, Cha
         await levels.RefreshAsync(context,character,plan.Expected.Level,"level_up_ticket_level",Guard,
             previousGrowType:plan.Expected.GrowType,restoreCompletedQuests:false,previousLearning:plan.Expected.Learning);
         await context.Notify(NotiPacketType.CLEAR_QUEST_LIST,TownPackets.CompletedQuests(character),"level_up_ticket_completed",Guard);
+        // 客户端 418 那条自带弹窗读的是 SP 增量、文案与升级无关；等级变化另用 502 说明从几级到几级。
+        if (character.Level != plan.Expected.Level)
+            await context.NotifyNotice(ServerNoticeDisplay.Information,
+                $"升级成功：Lv.{plan.Expected.Level} → Lv.{character.Level}", "level_up_ticket_notice", Guard);
     }
 }

@@ -103,6 +103,8 @@ internal static class SelfTestRunner
         PcRoomRewardTests.RunCore();
         PcRoomQualificationTests.RunCore();
         FatigueAccelerationTests.RunCore();
+        AccountStatsTests.RunCore();
+        ActivenessTests.RunCore();
         DungeonSettlementTests.RunEndlessAdventureCore();
         EquipmentPowerScoreTests.RunCore();
         EquipmentInvestmentScoreTests.RunCore();

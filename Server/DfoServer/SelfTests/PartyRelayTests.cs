@@ -13,13 +13,17 @@ using static DfoServer.Testing.TestCheck;
 
 namespace DfoServer;
 
-internal static class PartyRelayTests
+internal static partial class PartyRelayTests
 {
     public static async Task RunAsync()
     {
         int checks = Count;
         RunAddressAndPorts();
         await RunArenaAsync();
+        await RunManualArenaFirstPacketsAsync();
+        await RunManualHandshakeLogAsync();
+        await RunManualBattleLogAsync();
+        CheckRelayEvidence();
         await RunForwardingAsync();
         await RunRemappedSourcePortsAsync();
         await RunStableBindingsAsync();
@@ -37,10 +41,12 @@ internal static class PartyRelayTests
         Console.WriteLine($"PASS {Count - checks} 组队UDP中转共用端口、同NAT稳定绑定、未学习优先、超时重绑与成员保留断言");
     }
 
-    internal static byte[] CheckConnect(byte seat, ushort actor, byte mode)
+    internal static byte[] CheckConnect(byte seat, ushort actor, byte mode) => CheckOnRoute(seat, actor, mode, 2);
+
+    internal static byte[] CheckOnRoute(byte seat, ushort actor, byte mode, byte route)
     {
         byte[] wire = [2, 7, 0, 0, 0, 12, 0, seat, 0, 1, 0, 0, 0, 0, 0, 0,
-            mode, seat, (byte)actor, (byte)(actor >> 8), 0x55];
+            seat, mode, route, (byte)actor, (byte)(actor >> 8)];
         BinaryPrimitives.WriteUInt32LittleEndian(wire.AsSpan(12), GameFrame.Crc(wire.AsSpan(16)));
         for (int i = 16; i < wire.Length; i++)
         {
@@ -48,6 +54,62 @@ internal static class PartyRelayTests
             wire[i] = (byte)((value >> 3) | (value << 5));
         }
         return wire;
+    }
+
+    static void CheckRelayEvidence()
+    {
+        const ushort actor = 52001;
+        for (byte slot = 0; slot < 8; slot++)
+        for (byte mode = 0; mode <= 3; mode++)
+        for (byte route = 0; route <= 3; route++)
+        {
+            byte[] data = CheckOnRoute(slot, actor, mode, route);
+            byte[] ack = [0, slot, 7, 0, 0, 0, 0, 0];
+            var expected = (Requests: mode == 0 && route < 3 ? 1 << route : 0,
+                            Replies: mode == 1 && route < 3 ? 1 << route : 0);
+            bool Valid(byte[] wire) => Network.Parsers.PvpPeerHandshake.RelayChecks(wire, slot, actor) == expected;
+            bool Empty(byte[] wire) => Network.Parsers.PvpPeerHandshake.RelayChecks(wire, slot, actor) == (0, 0);
+            That(Valid(data) && Valid([..ack, ..data]) && Empty(ack) && Empty([..data, 1]) &&
+                Empty(CheckOnRoute(slot, actor + 1, mode, route)), "中继只认完整、同席、同角色的三条线路请求与应答");
+            That(Empty([..data, ..CheckConnect(slot, actor + 1, 1)]) &&
+                Empty([..CheckConnect(slot, actor + 1, 3), ..data]), "混入其它角色的合并包整体不能用于中继确认");
+            data[12] ^= 1;
+            That(Empty(data) && Empty([..ack, ..data]), "单包和合并包校验错误均不能推进对战");
+        }
+    }
+
+    internal static async Task CheckArenaPreloadAsync(PvpArenaRoom room, int projectedPort, ushort host, ushort guest)
+    {
+        await CheckFirstAsync(projectedPort, ackFirst: false);
+        // 首包归属不可覆盖；用同一房间的独立中继验证纯 ACK 先到。
+        using var fixture = new RelayFixture(1);
+        fixture.Service.Observe(host, IPAddress.Loopback);
+        fixture.Service.Observe(guest, IPAddress.Loopback);
+        fixture.Service.RewriteArena(room, room.View(), [Row(host), Row(guest)], null);
+        await CheckFirstAsync(fixture.Service.BasePort, ackFirst: true);
+
+        async Task CheckFirstAsync(int port, bool ackFirst)
+        {
+            using var a = Client();
+            using var b = Client();
+            var target = new IPEndPoint(IPAddress.Loopback, port);
+            byte[] ack = [0, 1, 7, 0, 0, 0, 0, 0];
+            byte[] merged = [..ack, ..CheckConnect(1, guest, 3)];
+            // 两端同 IP、源端口均变化。客席的 ACK 或合并初查先到，不能按较小角色号绑给房主。
+            b.SendTo(ackFirst ? ack : merged, target);
+            a.SendTo(CheckConnect(0, host, 3), target);
+            var toGuest = await ReceiveAsync(b, 1500);
+            That(toGuest.Received && toGuest.Data.SequenceEqual(CheckConnect(0, host, 0)), $"匹配首包按真实客席绑定，房主初查仍能适配，ACK先到={ackFirst}");
+            b.SendTo(CheckConnect(1, guest, 3), target);
+            var toHost = await ReceiveAsync(a, 1500);
+            That(toHost.Received && toHost.Data.SequenceEqual(CheckConnect(1, guest, 0)), "未发570前房主收到客席握手");
+            b.SendTo(merged, target);
+            Bytes((await ReceiveAsync(a, 1500)).Data, [..ack, ..CheckConnect(1, guest, 0)],
+                "自动匹配的合并初查须保留 ACK、按本席转换请求");
+            byte[] mixed = [..merged, ..CheckConnect(1, host, 3)];
+            b.SendTo(mixed, target);
+            Bytes((await ReceiveAsync(a, 1500)).Data, mixed, "自动匹配合并包夹带其他身份时不能部分改写");
+        }
     }
 
     static async Task RunArenaAsync()
@@ -60,6 +122,12 @@ internal static class PartyRelayTests
         room.Join("b", 514, 1);
         That(room.Move(member.Token, 5, 0, false), "握手使用换席后的实际席号");
         ushort party = fixture.Assign(PartyRelayGroup.Party(7), (513, LocalPort(a)), (514, LocalPort(b)));
+        var first = Row(513, 39760); var second = Row(514, 6992);
+        var routed = fixture.Service.RewriteArena(room, room.View(), [first, second], null);
+        That(EndpointOf(routed[0]).Port == EndpointOf(routed[1]).Port &&
+            EndpointOf(routed[0]).OuterAddress == Raw("203.0.113.7") &&
+            EndpointOf(routed[0]).InnerAddress == EndpointOf(first).InnerAddress,
+            "同内网地址不同上报端口也走手动房中继，保留手动房内网字段");
         ushort arena = EndpointOf(fixture.Service.RewriteArena(room, room.View(),
             [Row(513, 1234), Row(514, 1234)], null)[0]).Port;
         async Task Forward(ushort port, byte[] input, byte[] expected, string label)
@@ -73,18 +141,149 @@ internal static class PartyRelayTests
         await Forward(party, probe, probe, "同号普通队伍不适配");
         // 同 NAT 且上报端口相同，较大 UID 先发；不能按最小 UID 把两端绑反。
         b.SendTo(CheckConnect(1, 514, 3), new IPEndPoint(IPAddress.Loopback, arena));
-        await Forward(arena, probe, CheckConnect(5, 513, 0), "Arena 初查模式3转请求0并重算校验");
+        // 独立于 CheckConnect：95JP 收发例程的五字节正文 05 03 02 01 02，席位 5、线路 2、角色 513。
+        await Forward(arena, Convert.FromHexString("02070000000C00050000000029DC53976DAD8DED8D"),
+            Convert.FromHexString("02070000000C000500000000BA02FBA06DCD8DED8D"),
+            "Arena 初查只改模式 3 为 0 并重算校验，保留席位、线路与角色号");
+        b.SendTo(CheckConnect(1, 514, 3), new IPEndPoint(IPAddress.Loopback, arena));
+        var reply = await ReceiveAsync(a, 1500);
+        That(reply.Received && reply.Data.SequenceEqual(CheckConnect(1, 514, 0)), "房主也能收到客席反向握手");
         byte[] bad = probe.ToArray(); bad[12] ^= 1;
         byte[] slot = probe.ToArray(); slot[7] = 4;
         byte[] inner = CheckConnect(4, 513, 3); inner[7] = 5;
         byte[] action = probe.ToArray(); action[10] = 5;
         byte[] reliable = probe.ToArray(); reliable[0] = 1;
         byte[] transport = probe.ToArray(); transport[9] = 2;
-        foreach (byte[] unchanged in new[] { bad, slot, inner, action, reliable, transport, CheckConnect(5, 514, 3), CheckConnect(4, 513, 3),
+        foreach (byte[] unchanged in new[] { bad, slot, inner, action, reliable, CheckConnect(5, 514, 3), CheckConnect(4, 513, 3),
             CheckConnect(5, 513, 0), CheckConnect(5, 513, 1), CheckConnect(5, 513, 2) })
             await Forward(arena, unchanged, unchanged, "原有模式、错席、错UID及坏校验不改写");
+        // wire[9] 在实机不是常量（2026-12-27 实测），不再参与校验；只改明文与校验，保留该字段。
+        byte[] expectedTransport = CheckConnect(5, 513, 0); expectedTransport[9] = 2;
+        await Forward(arena, transport, expectedTransport, "传输层字段变化不影响改写");
+        byte[] ack = [0, 5, 7, 0, 0, 0, 0, 0];
+        foreach (byte[] invalid in new byte[][] { [..probe, 1], [..probe, ..bad], [..probe, ..CheckConnect(5, 514, 3)],
+            [..probe, ..CheckConnect(1, 514, 3)], [..probe, 0, 1, 7, 0, 0, 0, 0, 0] })
+            await Forward(arena, invalid, invalid, "截断、坏校验或混入其他身份时不能部分改写");
+        await Forward(party, [..ack, ..probe], [..ack, ..probe], "普通队伍合并包仍原样转发");
         room.Move(member.Token, 3, 0, false);
         await Forward(arena, probe, probe, "换席后未更新的旧端点不可用于适配");
+        await Forward(arena, [..ack, ..probe], [..ack, ..probe], "换席后旧席位合并初查也不改写");
+        fixture.Service.Release(PartyRelayGroup.Arena(7), 513);
+        fixture.Service.Release(PartyRelayGroup.Arena(7), 514);
+        var summary = fixture.Events("pvp_relay_closed").Single();
+        That(summary.GetProperty("Port").GetInt32() == arena && summary.GetProperty("Forwarded").GetInt64() >= 2,
+            "短局释放时保留最后一个统计周期的双向转发证据");
+        That(summary.TryGetProperty("CheckRewrites", out var rewrites) && rewrites.GetInt64() == 3,
+            "只统计已有对端时转换的初查，不把无对端首包或普通转发算进去");
+    }
+
+    static async Task RunManualArenaFirstPacketsAsync()
+    {
+        byte[] ack = [0, 0, 7, 0, 0, 0, 0, 0];
+        byte[] data = [8, 9, 0, 0, 0, 3, 0, 0, 0, 2, 5, 0];
+        foreach (ushort host in new ushort[] { 5, 2 })
+        foreach (string mode in new[] { "ack", "merged", "truncated" })
+        {
+            ushort guest = (ushort)(7 - host);
+            using var fixture = new RelayFixture(1);
+            using var a = Client(); using var b = Client();
+            var room = new PvpArenaRoom(9, 1, "manual", PvpArenaMode.Individual, 0);
+            room.Join("host", host, 0); room.Join("guest", guest, 1);
+            fixture.Service.Observe(host, IPAddress.Loopback);
+            fixture.Service.Observe(guest, IPAddress.Loopback);
+            fixture.Service.RewriteArena(room, room.View(),
+                [Row(host, LocalPort(a)), Row(guest, LocalPort(b))], null);
+            var target = new IPEndPoint(IPAddress.Loopback, fixture.Service.BasePort);
+            var probe = CheckConnect(0, host, 3); var request = CheckConnect(0, host, 0);
+            async Task<List<byte[]>> Collect(Socket socket)
+            {
+                var frames = new List<byte[]>();
+                while (true)
+                {
+                    var row = await ReceiveAsync(socket, 300);
+                    if (!row.Received) return frames;
+                    frames.Add(row.Data);
+                }
+            }
+            byte[] first = mode switch { "merged" => [..ack, ..probe], "truncated" => ack[..7], _ => ack };
+            a.SendTo(first, target);
+            b.SendTo(CheckConnect(1, guest, 3), target);
+            await Task.Delay(100);
+            a.SendTo(probe, target);
+            b.SendTo(CheckConnect(1, guest, 3), target);
+            var toHost = await Collect(a); var toGuest = await Collect(b);
+            That(toHost.Any(frame => frame.SequenceEqual(CheckConnect(1, guest, 0))) &&
+                toGuest.Any(frame => frame.SequenceEqual(request)),
+                $"手动房同公网首包不能按小UID抢绑：host={host}, mode={mode}");
+            byte[] batch = [..ack, ..probe, ..data, ..probe, ..CheckConnect(0, host, 1)];
+            a.SendTo(batch, target);
+            var received = await ReceiveAsync(b, 1500);
+            Bytes(received.Data, [..ack, ..request, ..data, ..request, ..CheckConnect(0, host, 1)],
+                "已绑定手动房逐条适配合并初查，保留 ACK、可靠数据和应答");
+            var learned = fixture.Events("party_relay_peer");
+            That(learned.Count == 2 && learned.All(row => row.GetProperty("Actor").GetUInt16() ==
+                (row.GetProperty("PeerPort").GetInt32() == LocalPort(a) ? host : guest)), "来源端口始终对应真实角色");
+        }
+    }
+
+    static async Task RunManualHandshakeLogAsync()
+    {
+        // 实机初查的 wire[9] 不是本地构造的 1；放宽后仍须识别、改写并各留一条脱敏样本。
+        using (var fixture = new RelayFixture(1))
+        {
+            using var a = Client(); using var b = Client();
+            var room = new PvpArenaRoom(19, 1, "manual", PvpArenaMode.Individual, 0);
+            room.Join("host", 52001, 0); room.Join("guest", 52002, 1);
+            var relay = fixture.Service;
+            relay.Observe(52001, IPAddress.Loopback); relay.Observe(52002, IPAddress.Loopback);
+            relay.RewriteArena(room, room.View(), [Row(52001, 3011), Row(52002, 3012)], null);
+            var target = new IPEndPoint(IPAddress.Loopback, relay.BasePort);
+            var probe = CheckConnect(0, 52001, 3); probe[9] = 0;
+            var reply = CheckConnect(1, 52002, 1);
+            a.SendTo(probe, target);
+            await Task.Delay(100);
+            b.SendTo(reply, target);
+            var back = await ReceiveAsync(a, 1500);
+            Bytes(back.Data, reply, "非初查应答原样转发");
+            a.SendTo(probe, target);
+            var forwarded = await ReceiveAsync(b, 1500);
+            byte[] expectedProbe = CheckConnect(0, 52001, 0); expectedProbe[9] = 0;
+            Bytes(forwarded.Data, expectedProbe, "wire[9] 非 1 的初查仍识别并改写模式");
+            var samples = fixture.Events("pvp_manual_handshake");
+            That(samples.Count == 2 && samples.All(x => x.GetProperty("Decision").GetString() == "seat") &&
+                samples.Any(x => x.GetProperty("Check").GetString() == "initial" && x.GetProperty("Mode").GetInt32() == 3 &&
+                    x.GetProperty("Seat").GetInt32() == 0 && x.GetProperty("Transport").GetInt32() == 0) &&
+                samples.Any(x => x.GetProperty("Check").GetString() == "non-initial" && x.GetProperty("Mode").GetInt32() == 1),
+                "实机初查与应答各留一条脱敏样本，不误报校验失败");
+            string[] allowed = ["Group", "Started", "Source", "Bytes", "FirstKind", "Seat", "Candidates", "Records",
+                "Stop", "Check", "CheckBytes", "Mode", "DataKind", "Opcode", "Transport", "Decision"];
+            That(samples.All(x => x.EnumerateObject().All(field => allowed.Contains(field.Name)) &&
+                !x.GetRawText().Contains("5200") && !x.GetRawText().Contains("127.0.0.1")),
+                "诊断仅允许脱敏字段，不写角色、端点或原包");
+            That(fixture.Events("party_relay_bind_reject").Count == 0, "按席位识别时不产生拒绝");
+        }
+        // 纯 ACK 首包同样按席位绑定，不再等待校验身份。
+        using (var fixture = new RelayFixture(1))
+        {
+            using var a = Client(); using var b = Client();
+            var room = new PvpArenaRoom(20, 1, "manual", PvpArenaMode.Individual, 0);
+            room.Join("host", 52001, 0); room.Join("guest", 52002, 1);
+            var relay = fixture.Service;
+            relay.Observe(52001, IPAddress.Loopback); relay.Observe(52002, IPAddress.Loopback);
+            relay.RewriteArena(room, room.View(), [Row(52001, 3011), Row(52002, 3012)], null);
+            var target = new IPEndPoint(IPAddress.Loopback, relay.BasePort);
+            byte[] ackHere = [0, 0, 7, 0, 0, 0, 0, 0];
+            byte[] ackPeer = [0, 1, 7, 0, 0, 0, 0, 0];
+            a.SendTo(ackHere, target);
+            b.SendTo(ackPeer, target);
+            await Task.Delay(150);
+            a.SendTo(CheckConnect(0, 52001, 3), target);
+            var toPeer = await ReceiveAsync(b, 1500);
+            Bytes(toPeer.Data, CheckConnect(0, 52001, 0), "ACK 首包绑定后初查仍逐条改写");
+            var samples = fixture.Events("pvp_manual_handshake");
+            That(samples.Count == 2 && samples.All(x => x.GetProperty("Check").GetString() == "ack-only" &&
+                !x.GetProperty("Started").GetBoolean()), "纯 ACK 各留一条样本且按席位绑定");
+        }
     }
 
     static void RunAddressAndPorts()
@@ -140,7 +339,8 @@ internal static class PartyRelayTests
         That(afterMemberRelease == first, "成员离开后共用端口仍保留给剩余成员");
         relay.Release(PartyRelayGroup.Party(7), [101]);
         int reused = EndpointOf(relay.Rewrite(PartyRelayGroup.Party(9), [Row(201)], null)[0]).Port;
-        That(reused == first, "最后一名成员离开后端口可被新队伍复用");
+        That(reused != first && reused != otherGroup && reused != arenaGroup,
+            "最后一名成员离开后端口进入隔离期，新队伍改拿池内其它空闲端口");
 
         // 关闭开关时调用侧不创建服务，NOTI11保持客户端上报的私网地址与端口。
         That(PartyRelayService.Start(new ServerOptions { PartyRelayEnabled = false }, log, IPAddress.Loopback) is null,
@@ -159,6 +359,7 @@ internal static class PartyRelayTests
         That(EndpointOf(fallbackRow[0]).OuterAddress == Raw("198.51.100.9"), "无公网配置时使用连接本地地址");
 
         RunLru(log);
+        RunPortCooldown(log);
     }
 
     static void RunLru(ServerLog log)
@@ -175,6 +376,25 @@ internal static class PartyRelayTests
         That(third == second, "端口耗尽时回收最久未使用的整队端口");
         int moved = EndpointOf(relay.Rewrite(PartyRelayGroup.Party(2), [Row(2)], null)[0]).Port;
         That(moved == first && moved != second, "被回收队伍重新构包时获得新的可用端口");
+    }
+
+    static void RunPortCooldown(ServerLog log)
+    {
+        var time = new ManualTimeProvider();
+        using var relay = PartyRelayService.Start(new ServerOptions
+        {
+            PartyRelayBasePort = FreeBase(3), PartyRelayPoolSize = 3, PublicAddress = "203.0.113.7"
+        }, log, IPAddress.Loopback, time) ?? throw new InvalidOperationException("端口隔离测试无法绑定端口池");
+        int a = EndpointOf(relay.Rewrite(PartyRelayGroup.Party(1), [Row(1)], null)[0]).Port;
+        int b = EndpointOf(relay.Rewrite(PartyRelayGroup.Party(2), [Row(2)], null)[0]).Port;
+        relay.Release(PartyRelayGroup.Party(2), 2);
+        int c = EndpointOf(relay.Rewrite(PartyRelayGroup.Party(3), [Row(3)], null)[0]).Port;
+        That(c != b && c != a, "刚释放的中继端口在隔离期内不复用，连续两局不落到同一端口");
+        time.Advance(TimeSpan.FromSeconds(181));
+        relay.Release(PartyRelayGroup.Party(1), 1);
+        relay.Release(PartyRelayGroup.Party(3), 3);
+        int d = EndpointOf(relay.Rewrite(PartyRelayGroup.Party(4), [Row(4)], null)[0]).Port;
+        That(d == b, "隔离期满后释放的端口重新进入可分配集合");
     }
 
     static async Task RunForwardingAsync()
@@ -733,7 +953,7 @@ internal static class PartyRelayTests
         catch (ObjectDisposedException) { return (false, [], null); }
     }
 
-    static int FreeBase(int count)
+    internal static int FreeBase(int count)
     {
         for (int attempt = 0; attempt < 200; attempt++)
         {

@@ -79,6 +79,7 @@ internal enum ClientGuildNameError : ushort
 // CMD741，匹配消费者 0234EBF0。
 internal enum ClientGuildInviteError : ushort
 {
+    SilentRejected = 0, // 表外失败码：复位认证邀请按钮，不弹默认文案。
     TargetMissing = 3, // dstr 19465: "玩家不在线或者不存在。"
     SameAccount = 5, // dstr 40152: "该角色与创建者属于相同账号。\\n\\n请向其它账号的角色重新发送申请。"
     CannotJoin = 23, // dstr 44512: "无法加入该公会。"

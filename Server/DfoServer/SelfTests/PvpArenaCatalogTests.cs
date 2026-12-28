@@ -57,7 +57,11 @@ internal static class PvpArenaCatalogTests
         That(catalog.CanEnter(PvpArenaEligibility.Matching, 9, 0) &&
             !catalog.CanEnter(PvpArenaEligibility.Tournament, 9, 0), "匹配与大会职业范围独立");
         That(catalog.CanEnter(PvpArenaEligibility.Ordinary, 15, 4) &&
-            !catalog.CanEnter(PvpArenaEligibility.Matching, 15, 4), "普通表后续职业不被旧职业范围截断");
+            !catalog.CanEnter(PvpArenaEligibility.Matching, 15, 0), "枪剑士按实际转职准入，不放开未转职角色");
+        foreach (var (job, grow) in new (byte, byte)[] { (0,5), (3,5), (13,3), (13,4), (15,1), (15,2), (15,3), (15,4) })
+            That(catalog.CanEnter(PvpArenaEligibility.Matching, job, grow) &&
+                !catalog.CanEnter(PvpArenaEligibility.Tournament, job, grow) && !catalog.CanEnter(PvpArenaEligibility.Free, job, grow),
+                $"匹配补充的转职 {job}/{grow} 不改变大会或自由场");
         Console.WriteLine($"PASS {Count - before} 真实PVF决斗场地图与四份资格表断言");
     }
 

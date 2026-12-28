@@ -1,4 +1,4 @@
-using System.Collections.Immutable;
+﻿using System.Collections.Immutable;
 using DfoServer.Game.Characters;
 using DfoServer.Game.Pvp;
 using DfoServer.GameWorld.Pvp;
@@ -116,7 +116,7 @@ internal sealed class PvpTrainingHandler(PvpArcadeCatalog arcade,PvpPracticeComb
             }
         }
         log.Write("pvp_training",new {Connection=context.Id,packet.Opcode,Accepted=receipt is not null,
-            request.Kind,Mode=request.Mode,ResourceMode=receipt?.Run.Entry.Mode?.Index,Rounds=receipt?.Run.Entry.Rounds.Length,
+            request.Kind,MapIndex=request.MapIndex,Setting=request.Setting,Mode=request.Mode,ResourceMode=receipt?.Run.Entry.Mode?.Index,Rounds=receipt?.Run.Entry.Rounds.Length,
             Instance=receipt?.Run.InstanceId,Town=standalone?.Position.Town,Area=standalone?.Position.Area});
         if(receipt is null) await context.Reply(CmdPacketType.MAKE_PVP_ROOM,PvpTrainingPackets.Rejected(),"pvp_training_rejected");
         else

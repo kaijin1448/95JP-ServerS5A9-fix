@@ -184,6 +184,9 @@ internal sealed partial class CharacterRepository
         if (command.ExecuteNonQuery() != 1)
             throw new InvalidOperationException("首次房间扣点缺少原疲劳owner");
         WriteFatigueBattery(db, tx, owner.Account, expected.Id, target);
+        int roomFatigueSpent = state.Remaining - target.Remaining;
+        AddAccountStat(db, tx, owner.Account, expected.Id, "fatigue", roomFatigueSpent, "room");
+        ApplyActiveness(db, tx, owner.Account, expected.Id, 6, roomFatigueSpent, DateTimeOffset.UtcNow);
         ApplyBattlePassDungeonActivity(db,tx,owner.Account,DfoServer.Game.BattlePass.BattlePassDungeonActivity.PrepareFatigue(
             identity,"room",snapshot.CurrentMap.Id,state,target,battlePassClock ?? TimeProvider.System));
         var committed = Require(db, tx, owner.Account, expected.Name, current.Inventory);

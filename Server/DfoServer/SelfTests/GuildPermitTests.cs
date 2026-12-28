@@ -25,6 +25,13 @@ internal static class GuildPermitTests
         Reject<InvalidDataException>(() => GuildRequests.Permit([0x02, 0x05, 0x00, 0x00, 0x00, 0x61]), "正文宽度与长度前缀不符必须拒绝");
         Reject<InvalidDataException>(() => GuildRequests.PermitReply([0x01, 0x00]), "认证答复正文宽度必须恰为 1 字节");
 
+        // 失败文案映射：主动拒绝保持空（客户端固定文案即正确），其余每种失败都有独立说明。
+        var texts = Enum.GetValues<GuildCreateError>().Select(GuildPermitOutcome.FailureText).ToArray();
+        That(texts[(int)GuildCreateError.None] is null &&
+            texts.Where((text, index) => index != (int)GuildCreateError.None).All(text => text is { Length: > 0 }) &&
+            texts.Where(text => text is not null).Distinct().Count() == texts.Length - 1,
+            "每种建会失败都有独立文案，主动拒绝保持空");
+
         var registry = new GuildPermitRegistry();
         var permit = new GuildPermit(2, "测试公会", "test-guild", "介绍", 4, "10000", 5, "test2", 1_700_000_060);
         registry.Register(permit);
