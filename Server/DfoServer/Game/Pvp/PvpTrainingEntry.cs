@@ -15,7 +15,7 @@ internal sealed record PvpTrainingEntry(Character Expected, ActiveMainQuest Ques
         var active=character.ActiveMainQuests.SingleOrDefault(row=>row.QuestId==quest.Id);
         if(!PvpTrainingExposure.Allows(character,quest) || active is null || active.AcceptanceId==Guid.Empty || !PvpTrainingProgress.Valid(quest,active.ConditionState) ||
             active.ConditionState==0 || quest.IntData[3]==2 || combos.IsDefaultOrEmpty ||
-            combos.Any(row=>row.Job!=character.Job || row.Grow!=character.GrowType)) return null;
+            combos.Any(row=>row.Job!=character.Job || row.Grow!=(character.GrowType & 15))) return null;
         return new(character,active,null){Combos=combos};
     }
     public ImmutableArray<ImmutableHashSet<int>> Rounds { get; init; }=[];

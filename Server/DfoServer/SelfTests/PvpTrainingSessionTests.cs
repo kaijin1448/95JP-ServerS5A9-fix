@@ -146,6 +146,11 @@ internal static class PvpTrainingSessionTests
             That(PvpTrainingEntry.PrepareCombo(fresh.Selected!,quest,[]) is null &&
                 PvpTrainingEntry.PrepareCombo(fresh.Selected!,quest,[combo with {Job=1}]) is null,
                 "连招不借空表或其它职业声明建房");
+            var awakened=fresh.Selected! with {GrowType=0x13};
+            That(PvpTrainingEntry.PrepareCombo(awakened,quest,[combo with {Grow=3}]) is not null &&
+                PvpTrainingEntry.PrepareCombo(awakened,quest,[combo with {Grow=19}]) is null &&
+                PvpTrainingEntry.PrepareCombo(awakened,quest,[combo]) is null,
+                "觉醒角色按GrowType&15匹配转职连招目录（高位覚醒阶段不参与目录键），不按原始未掩码高位值比对");
             var comboRoom=fresh.BeginPvpTraining(Combo)!;
             var comboTrigger=new QuestClientCondition(0x20,0,0);
             That(comboRoom.Run.Entry.IsCombo && comboRoom.Run.Entry.Mode is null && comboRoom.Run.Entry.Rounds.IsEmpty &&

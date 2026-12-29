@@ -99,7 +99,7 @@ internal sealed class PvpTrainingHandler(PvpArcadeCatalog arcade,PvpPracticeComb
             ? context.Session.BeginPvpTraining(Prepare,context.BlocksTownActions) : null;
         var standalone = context.Session.Selected;
         var arcadePlan = request.Kind == 3 && request.Mode is >=1 and <=3 && standalone is not null
-            ? arcade.Resolve(standalone.Job, standalone.GrowType, request.Mode - 1) : null;
+            ? arcade.Resolve(standalone.Job, (byte)(standalone.GrowType & 15), request.Mode - 1) : null;
         if (receipt is null && request is { Kind: 3, MapIndex: 0, Setting: 0, Mode: > 0 } && arcadePlan is not null &&
             standalone is { Position.Town: 10, Position.Area: <= 7 })
         {
@@ -132,11 +132,12 @@ internal sealed class PvpTrainingHandler(PvpArcadeCatalog arcade,PvpPracticeComb
             var candidates=character.ActiveMainQuests.Where(row=>quests.TryGet(row.QuestId,out var q) &&
                 PvpTrainingProgress.Valid(q,row.ConditionState) && row.ConditionState!=0).ToArray();
             if(candidates is not [var active] || !quests.TryGet(active.QuestId,out var quest)) return null;
-            if(request.Kind==1) return PvpTrainingEntry.PrepareCombo(character,quest,combos.Resolve(character.Job,character.GrowType));
-            var plan=arcade.Resolve(character.Job,character.GrowType,PvpTrainingProgress.ArcadeIndex(quest,request.Mode));
+            byte grow=(byte)(character.GrowType & 15);
+            if(request.Kind==1) return PvpTrainingEntry.PrepareCombo(character,quest,combos.Resolve(character.Job,grow));
+            var plan=arcade.Resolve(character.Job,grow,PvpTrainingProgress.ArcadeIndex(quest,request.Mode));
             if(plan is null || plan.Mode.Difficulty!=request.Mode-1) return null;
-            // 已解析模式池同时用于正式回合校验；不借其它角色或职业提供候选。
-            var source=arcade.Opponents.GetValueOrDefault((character.Job,character.GrowType,plan.Mode.Index));
+            // 已解析模式池同时用于正式回合校验；不借其它角色或职业提供候选。觉醒高位不参与目录键（&15取转职值，与QuestProfessionReward.Target一致）。
+            var source=arcade.Opponents.GetValueOrDefault((character.Job,grow,plan.Mode.Index));
             source ??=new(System.Collections.Frozen.FrozenDictionary<int,ImmutableArray<int>>.Empty,plan.Mode.RandomOpponents);
             return PvpTrainingEntry.Prepare(character,quest,plan.Mode,source) is { } entry ? entry with {Rounds=plan.Allowed,RandomRounds=plan.RandomRounds} : null;
         }
