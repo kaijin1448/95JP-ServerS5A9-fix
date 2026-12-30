@@ -43,7 +43,7 @@ internal sealed record ServerCommand(ServerCommandKind Kind, string[] Arguments,
           --channel-entry-port-base <端口> 分类入口连续端口起点，默认 0（自动分配）
           --gm-port <端口>           本机 GM 端口，默认 0（关闭）
           --gm-web-port <端口>       GM网页端口，使用服务端监听地址，默认0（关闭）
-          --gm-token <令牌>          GM网页令牌门；配置后远端凭 X-GM-Token/Cookie/查询串k访问，未配置时仅本机；等价环境变量 S5A9_GM_TOKEN
+          --gm-token <令牌>          GM网页令牌门；配置后远端凭 X-GM-Token 头或 /gm/login 表单换会话Cookie访问，未配置时仅本机；等价环境变量 S5A9_GM_TOKEN
           --recharge-web-port <端口> 客户端网页及充值端口，默认23104；绑定失败不阻止游戏启动
           --registration-port <端口> HTTPS注册端口，默认0（关闭）；可由S5A9_REGISTRATION_PORT配置
           --registration-certificate <PFX> HTTPS注册PKCS#12证书；可由S5A9_REGISTRATION_CERTIFICATE配置

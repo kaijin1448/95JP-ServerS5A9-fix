@@ -52,7 +52,11 @@ internal static partial class GmWebServer
                 recharge || context.Request.Path == "/favicon.ico");
             context.Response.Headers["Cache-Control"] = "no-store";
             context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+            // 登录页必须放行内联脚本（表单拦截 + fetch），其余管理页保持 default-src 'self'。
+            bool loginPath = context.Request.Path == LoginRoute;
             context.Response.Headers["Content-Security-Policy"] = clientPath
+                ? "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+                : loginPath
                 ? "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
                 : "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
             if (!clientPath)
@@ -78,12 +82,29 @@ internal static partial class GmWebServer
                 }
                 if (!sameMachine)
                 {
-                    switch (Authorize(context, gmToken!))
+                    // 令牌只经 POST /gm/session 的 JSON 体换一次会话 Cookie；URL 查询串与请求头都不再承载它。
+                    if (tokenGate && context.Request.Path == LoginRoute && HttpMethods.IsGet(context.Request.Method))
                     {
-                        case TokenGate.Redirected: return;
-                        case TokenGate.Denied:
+                        await WriteLoginPageAsync(context);
+                        return;
+                    }
+                    if (tokenGate && context.Request.Path == SessionRoute && HttpMethods.IsPost(context.Request.Method))
+                    {
+                        if (!await TryIssueSessionAsync(context, gmToken!))
                             context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                        return;
+                    }
+                    if (Authorize(context, gmToken!) == TokenGate.Denied)
+                    {
+                        // 浏览器打开 /gm 页时给表单页，不再是一页 403 文本；接口保持 403。
+                        if (tokenGate && HttpMethods.IsGet(context.Request.Method) &&
+                            context.Request.Path.StartsWithSegments("/gm", StringComparison.Ordinal))
+                        {
+                            context.Response.Redirect(LoginRoute, permanent: false);
                             return;
+                        }
+                        context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                        return;
                     }
                 }
             }
@@ -103,29 +124,71 @@ internal static partial class GmWebServer
         };
     }
 
-    enum TokenGate { Allowed, Redirected, Denied }
+    enum TokenGate { Allowed, Denied }
 
-    // 令牌门：请求头 X-GM-Token 或 Cookie 直接放行；GET 的查询串 k 校验通过后种 HttpOnly 同站 Cookie 并 302 去掉 k。
-    static TokenGate Authorize(HttpContext context, string expected)
+    // 令牌门只认会话 Cookie 或 X-GM-Token 请求头。URL 查询串会进代理与浏览器历史，不再接受。
+    static TokenGate Authorize(HttpContext context, string expected) =>
+        TokenMatches(expected, context.Request.Headers["X-GM-Token"].ToString()) ||
+        TokenMatches(expected, context.Request.Cookies["gm_token"])
+            ? TokenGate.Allowed : TokenGate.Denied;
+
+    // 浏览器侧唯一入口：表单把令牌 POST 到 /gm/session，换取 HttpOnly 会话 Cookie 后跳回 /gm/。
+    static async Task<bool> TryIssueSessionAsync(HttpContext context, string expected)
     {
-        if (TokenMatches(expected, context.Request.Headers["X-GM-Token"].ToString()) ||
-            TokenMatches(expected, context.Request.Cookies["gm_token"]))
-            return TokenGate.Allowed;
-        if (!HttpMethods.IsGet(context.Request.Method) || !context.Request.Query.TryGetValue("k", out var values) ||
-            !TokenMatches(expected, values.ToString()))
-            return TokenGate.Denied;
-        var remaining = new List<KeyValuePair<string, string?>>();
-        foreach (var (name, items) in context.Request.Query)
+        if (context.Request.ContentLength is > 4096) return false;
+        string body;
+        using (var reader = new StreamReader(context.Request.Body, Encoding.UTF8))
+            body = await reader.ReadToEndAsync();
+        string? presented;
+        try
         {
-            if (name == "k") continue;
-            foreach (string? value in items) remaining.Add(new(name, value));
+            using var document = System.Text.Json.JsonDocument.Parse(body);
+            presented = document.RootElement.TryGetProperty("token", out var value) &&
+                value.ValueKind == System.Text.Json.JsonValueKind.String ? value.GetString() : null;
         }
-        context.Response.Headers.SetCookie = "gm_token=" + expected + "; HttpOnly; SameSite=Strict; Path=/";
+        catch (System.Text.Json.JsonException) { return false; }
+        if (!TokenMatches(expected, presented)) return false;
+        context.Response.Headers.SetCookie = SessionCookie(expected, context.Request.IsHttps);
         context.Response.Headers.CacheControl = "no-store";
-        context.Response.Redirect(context.Request.PathBase.ToUriComponent() + context.Request.Path.ToUriComponent() +
-            QueryString.Create(remaining).ToUriComponent(), permanent: false);
-        return TokenGate.Redirected;
+        context.Response.ContentType = "application/json; charset=utf-8";
+        await context.Response.WriteAsync("{\"ok\":true}");
+        return true;
     }
+
+    // Secure 只在 HTTPS（含反代转发的 https）下加；明文 http 加 Secure 会让浏览器直接丢弃该 Cookie。
+    static string SessionCookie(string token, bool secure) =>
+        "gm_token=" + token + "; HttpOnly; SameSite=Strict; Path=/" + (secure ? "; Secure" : "");
+
+    static Task WriteLoginPageAsync(HttpContext context)
+    {
+        context.Response.ContentType = "text/html; charset=utf-8";
+        context.Response.Headers.CacheControl = "no-store";
+        return context.Response.WriteAsync(LoginPage);
+    }
+
+    internal const string LoginRoute = "/gm/login";
+    internal const string SessionRoute = "/gm/session";
+
+    const string LoginPage = """
+        <!doctype html><meta charset="utf-8"><title>95JP GM</title>
+        <body style="font:14px/1.6 system-ui;margin:4rem auto;max-width:20rem;padding:0 1rem">
+        <h1 style="font-size:1.1rem">95JP GM</h1>
+        <form id="f"><input id="t" type="password" placeholder="GM 令牌" autofocus
+        style="width:100%;padding:.5rem;box-sizing:border-box">
+        <button style="margin-top:.75rem;padding:.5rem 1rem">进入</button></form>
+        <p id="e" style="color:#c00"></p>
+        <script>
+        document.getElementById('f').onsubmit = async event => {
+          event.preventDefault();
+          const response = await fetch('/gm/session', { method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-GM-Request': '1' },
+            body: JSON.stringify({ token: document.getElementById('t').value }) });
+          if (response.ok) location.href = '/gm/';
+          else document.getElementById('e').textContent = '令牌无效';
+        };
+        </script>
+        """;
+
 
     // 常量时间比较：先各自 SHA-256 成定长摘要，避免按字节时序泄露令牌。
     static bool TokenMatches(string expected, string? presented) =>

@@ -34,11 +34,16 @@ internal sealed class NamedWhisperService(OnlineSessionDirectory online, DfoServ
         if (store.IsBlocked(target.CharacterId, actor.CharacterId)) return ChatDispatch.Rejected("blacklisted");
         bool decorated = (ChatRequestType)request.Type == ChatRequestType.Named64;
         string text = textBytes is null ? ChatText.Truncate(request.Text, out _) : "";
+        string speaker = Speaker(actor.Name, actor.AdventureName, decorated);
         var notice = new ChatNotice(ChatKind.Whisper, actor.CharacterId, actor.ChannelNumber)
         {
-            Named = new(response.Value, 0, Speaker(actor.Name, actor.AdventureName, decorated),
+            Named = new(response.Value, 0, speaker,
                 actor.Scene.Channel.ServerIndex, text)
-            { AdventureName = Speaker(actor.Name, actor.AdventureName, decorated) },
+            {
+                // 名字格与附加名字串是两件事：装饰只改名字格，附加串始终是真实冒险团名；
+                // 冒险团私聊的抓包里附加串也带装饰（dnf95-capture-chat4.pcap），因此仅该类型保留装饰值。
+                AdventureName = decorated ? speaker : actor.AdventureName
+            },
             TextBytes = textBytes, ItemRecords = records,
             Origin = actor,
             Guard = () => (actor.IsCurrent?.Invoke() ?? false) && (peer.IsCurrent?.Invoke() ?? false)
@@ -67,11 +72,12 @@ internal sealed class NamedWhisperService(OnlineSessionDirectory online, DfoServ
         string name = isEcho
             ? Speaker(peer.Name, peer.AdventureName, decorated)
             : Speaker(actor.Name, actor.AdventureName, decorated);
+        var owner = isEcho ? peer : actor;
         var notice = new ChatNotice(ChatKind.Whisper, actor.CharacterId, actor.ChannelNumber)
         {
             Named = new(mode, 0, name, actor.Scene.Channel.ServerIndex, text)
             {
-                AdventureName = name,
+                AdventureName = decorated ? name : owner.AdventureName,
                 SessionName = isEcho ? null : peer.Name
             },
             TextBytes = textBytes, ItemRecords = records,

@@ -71,16 +71,40 @@ internal static partial class GmWebServerTests
         await BoundaryResult(guarded, wrongPort, 403, false, "令牌模式下Host端口必须匹配真实端口");
         var queryToken = ManagementRequest("/gm/", "GET", remote, publicAddress, gmPort);
         queryToken.Request.QueryString = new QueryString("?k=" + token);
-        int queryCalls = 0;
-        queryToken.Response.StatusCode = 200;
-        await guarded(queryToken, _ => { queryCalls++; return Task.CompletedTask; });
-        That(queryToken.Response.StatusCode == StatusCodes.Status302Found && queryCalls == 0 &&
-            queryToken.Response.Headers.Location == "/gm/" &&
-            queryToken.Response.Headers.SetCookie.ToString() == "gm_token=" + token + "; HttpOnly; SameSite=Strict; Path=/",
-            "查询串令牌校验通过后种HttpOnly Cookie并302去掉k");
-        var badQuery = ManagementRequest("/gm/", "GET", remote, publicAddress, gmPort);
-        badQuery.Request.QueryString = new QueryString("?k=wrong-token-0123456789");
-        await BoundaryResult(guarded, badQuery, 403, false, "查询串令牌错误仍拒绝");
+        await BoundaryResult(guarded, queryToken, StatusCodes.Status302Found, false,
+            "URL查询串令牌不再放行，浏览器被引导到表单页");
+        That(queryToken.Response.Headers.Location.ToString() == GmWebServer.LoginRoute &&
+            queryToken.Response.Headers.SetCookie.Count == 0, "查询串令牌不再换来会话Cookie");
+
+        var loginPage = ManagementRequest(GmWebServer.LoginRoute, "GET", remote, publicAddress, gmPort);
+        loginPage.Response.Body = new MemoryStream();
+        int loginCalls = 0;
+        await guarded(loginPage, _ => { loginCalls++; return Task.CompletedTask; });
+        That(loginPage.Response.StatusCode == StatusCodes.Status200OK && loginCalls == 0 &&
+            loginPage.Response.ContentType!.StartsWith("text/html", StringComparison.Ordinal),
+            "远端可取到表单登录页且不进入管理handler");
+
+        var issue = ManagementRequest(GmWebServer.SessionRoute, "POST", remote, publicAddress, gmPort);
+        issue.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes("{\"token\":\"" + token + "\"}"));
+        issue.Request.ContentLength = issue.Request.Body.Length;
+        int issueCalls = 0;
+        await guarded(issue, _ => { issueCalls++; return Task.CompletedTask; });
+        That(issue.Response.StatusCode == StatusCodes.Status200OK && issueCalls == 0 &&
+            issue.Response.Headers.SetCookie.ToString() == "gm_token=" + token + "; HttpOnly; SameSite=Strict; Path=/",
+            "明文来源经表单换到不带Secure的会话Cookie");
+
+        var secureIssue = ManagementRequest(GmWebServer.SessionRoute, "POST", remote, publicAddress, gmPort);
+        secureIssue.Request.Scheme = "https";
+        secureIssue.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes("{\"token\":\"" + token + "\"}"));
+        secureIssue.Request.ContentLength = secureIssue.Request.Body.Length;
+        await guarded(secureIssue, _ => Task.CompletedTask);
+        That(secureIssue.Response.Headers.SetCookie.ToString().EndsWith("; Secure", StringComparison.Ordinal),
+            "HTTPS来源的会话Cookie带Secure");
+
+        var wrongIssue = ManagementRequest(GmWebServer.SessionRoute, "POST", remote, publicAddress, gmPort);
+        wrongIssue.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes("{\"token\":\"wrong-token-0123456789\"}"));
+        wrongIssue.Request.ContentLength = wrongIssue.Request.Body.Length;
+        await BoundaryResult(guarded, wrongIssue, 403, false, "错误令牌不能换会话Cookie");
         var writeWithoutHeader = ManagementRequest("/api/debug", "POST", remote, publicAddress, gmPort);
         writeWithoutHeader.Request.Headers["X-GM-Token"] = token;
         writeWithoutHeader.Request.Headers.Remove("X-GM-Request");
@@ -226,6 +250,37 @@ internal static partial class GmWebServerTests
                 }
                 finally { stop.Cancel(); await host.WaitAsync(TimeSpan.FromSeconds(10)); }
             }
+
+            // 令牌模式真实 Kestrel：本机来源仍免令牌，改动不能把本机管理员挡在登录页外。
+            // 远端令牌门由上面的内存 HttpContext 断言覆盖——真实 Kestrel 在本机只能产生回环/本机网卡来源，
+            // sameMachine 恒为真，无法在这里构造远端 peer。
+            int tokenClient = FreeWebPort();
+            int tokenGm = FreeWebPort();
+            for (int attempt = 0; tokenGm == tokenClient && attempt < 10; attempt++) tokenGm = FreeWebPort();
+            const string liveToken = "live-vxmvr-7788123456";
+            using var tokenStop = new CancellationTokenSource();
+            var tokenReady = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var tokenData = new FakeData(Path.Combine(root, "audit-token.jsonl"));
+            using var tokenCapture = new Network.PacketCapture(null, retainRecent: true);
+            var tokenHost = GmWebServer.RunWithRechargeAsync(tokenGm, tokenClient, tokenData, tokenStop.Token, tokenCapture,
+                new ServerOptions { ListenAddress = "127.0.0.2", GmWebPort = 1, GmToken = liveToken },
+                started: tokenReady.SetResult, geometry: _ => null, geometrySnapshot: snapshot);
+            hosts.Add(tokenHost);
+            try
+            {
+                await AwaitWebStart(tokenHost, tokenReady.Task);
+                That(await tokenReady.Task, "令牌模式真实Kestrel绑定成功");
+                var direct = new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false };
+                using var browser = new HttpClient(direct)
+                    { BaseAddress = new Uri($"http://127.0.0.2:{tokenGm}"), Timeout = TimeSpan.FromSeconds(5) };
+                using (var gm = await browser.GetAsync("/gm/"))
+                    That(gm.StatusCode == HttpStatusCode.OK, "真实服务：令牌模式不把本机管理员重定向到登录页");
+                using (var accounts = await browser.GetAsync("/api/accounts"))
+                    That(accounts.StatusCode == HttpStatusCode.OK, "真实服务：令牌模式本机来源仍免令牌");
+                using (var publicPage = await browser.GetAsync("/client/includeImg.htm"))
+                    That(publicPage.StatusCode == HttpStatusCode.OK, "真实服务：令牌模式不拦公开客户端页面");
+            }
+            finally { tokenStop.Cancel(); await tokenHost.WaitAsync(TimeSpan.FromSeconds(10)); }
         }
         finally
         {

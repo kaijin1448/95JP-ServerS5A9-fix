@@ -81,7 +81,7 @@ internal sealed class PvpTrainingHandler(PvpArcadeCatalog arcade,PvpPracticeComb
             context.Session.Selected is { Position.Town: 10, Position.Area: <= 7 and not 4 })
         {
             var character = context.Session.Selected;
-            var practice = context.Session.BeginPvpPractice(context.BlocksTownActions, combos.Resolve(character.Job, character.GrowType), expected: character);
+            var practice = context.Session.BeginPvpPractice(context.BlocksTownActions, combos.Resolve(character.Job, (byte)(character.GrowType & 15)), expected: character);
             log.Write("pvp_practice", new { Connection = context.Id, Accepted = practice is not null, Instance = practice?.Instance,
                 character.Position.Town, character.Position.Area });
             if (practice is null)
@@ -129,18 +129,34 @@ internal sealed class PvpTrainingHandler(PvpArcadeCatalog arcade,PvpPracticeComb
 
         PvpTrainingEntry? Prepare(Character character)
         {
-            var candidates=character.ActiveMainQuests.Where(row=>quests.TryGet(row.QuestId,out var q) &&
-                PvpTrainingProgress.Valid(q,row.ConditionState) && row.ConditionState!=0).ToArray();
-            if(candidates is not [var active] || !quests.TryGet(active.QuestId,out var quest)) return null;
             byte grow=(byte)(character.GrowType & 15);
-            if(request.Kind==1) return PvpTrainingEntry.PrepareCombo(character,quest,combos.Resolve(character.Job,grow));
-            var plan=arcade.Resolve(character.Job,grow,PvpTrainingProgress.ArcadeIndex(quest,request.Mode));
-            if(plan is null || plan.Mode.Difficulty!=request.Mode-1) return null;
-            // 已解析模式池同时用于正式回合校验；不借其它角色或职业提供候选。觉醒高位不参与目录键（&15取转职值，与QuestProfessionReward.Target一致）。
-            var source=arcade.Opponents.GetValueOrDefault((character.Job,grow,plan.Mode.Index));
-            source ??=new(System.Collections.Frozen.FrozenDictionary<int,ImmutableArray<int>>.Empty,plan.Mode.RandomOpponents);
-            return PvpTrainingEntry.Prepare(character,quest,plan.Mode,source) is { } entry ? entry with {Rounds=plan.Allowed,RandomRounds=plan.RandomRounds} : null;
+            return SelectTrainingCandidate(character,quests,quest =>
+            {
+                if(request.Kind==1)
+                    return PvpTrainingEntry.PrepareCombo(character,quest,combos.Resolve(character.Job,grow));
+                var plan=arcade.Resolve(character.Job,grow,PvpTrainingProgress.ArcadeIndex(quest,request.Mode));
+                if(plan is null || plan.Mode.Difficulty!=request.Mode-1) return null;
+                // 已解析模式池同时用于正式回合校验；不借其它角色或职业提供候选。觉醒高位不参与目录键（&15取转职值，与QuestProfessionReward.Target一致）。
+                var source=arcade.Opponents.GetValueOrDefault((character.Job,grow,plan.Mode.Index));
+                source ??=new(System.Collections.Frozen.FrozenDictionary<int,ImmutableArray<int>>.Empty,plan.Mode.RandomOpponents);
+                return PvpTrainingEntry.Prepare(character,quest,plan.Mode,source) is { } entry
+                    ? entry with {Rounds=plan.Allowed,RandomRounds=plan.RandomRounds} : null;
+            });
         }
+    }
+
+    // 同一角色可能同时接取多条风云任务（例如多步训练链和2679并行）；按原活动任务顺序尝试，
+    // 选出与本次请求匹配且能真正入场的一条。全部不合格才拒绝。
+    internal static PvpTrainingEntry? SelectTrainingCandidate(Character character,QuestCatalog quests,
+        Func<StoryQuest,PvpTrainingEntry?> prepare)
+    {
+        foreach(var active in character.ActiveMainQuests)
+        {
+            if(active.ConditionState==0 || !quests.TryGet(active.QuestId,out var quest) ||
+                !PvpTrainingProgress.Valid(quest,active.ConditionState)) continue;
+            if(prepare(quest) is { } entry) return entry;
+        }
+        return null;
     }
 
     internal async Task<CommandResult> SeatAsync(GameConnectionContext context,Packet packet)

@@ -124,7 +124,12 @@ internal sealed record PvpTrainingSkillPlan(Character Expected,PvpTrainingSkills
             !expected.Learning.Initialized) return null;
         var active=expected.ActiveMainQuests.Where(row=>quests.TryGet(row.QuestId,out var q) &&
             PvpTrainingExposure.Allows(expected,q) && PvpTrainingProgress.Valid(q,row.ConditionState) && row.ConditionState!=0).ToArray();
-        if(active is not [var accepted] || accepted.AcceptanceId==Guid.Empty || !quests.TryGet(accepted.QuestId,out var quest)) return null;
+        // 多条风云任务并行时优先沿用已绑定的训练接取，其次选需要训练加点通道的多步任务，最后才取首条合法候选（例如仅有2679）。
+        var profile=expected.PvpTrainingSkills;
+        var accepted=active.FirstOrDefault(row=>profile is { } bound && bound.QuestId==row.QuestId && bound.AcceptanceId==row.AcceptanceId)
+            ?? active.FirstOrDefault(row=>quests.TryGet(row.QuestId,out var q) && q.IntData[3]!=2)
+            ?? active.FirstOrDefault();
+        if(accepted is null || accepted.AcceptanceId==Guid.Empty || !quests.TryGet(accepted.QuestId,out var quest)) return null;
         var source=sourceState ?? PvpTrainingSkills.Source(expected);
         var result=learning(source,request with {Mode=request.Mode==3 ? (byte)1 : request.Mode});
         if(!result.Success || result.State is null) return null;

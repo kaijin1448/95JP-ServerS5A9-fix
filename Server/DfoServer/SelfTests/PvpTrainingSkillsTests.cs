@@ -43,6 +43,15 @@ internal static class PvpTrainingSkillsTests
             That(plan.After.Learning.Trees[0].Sp==93 && plan.After.Learning.Trees[0].Skills.Single().Level==1 &&
                 plan.ActiveAfter.Single().ConditionState==262656 && JsonSerializer.Serialize(original.Learning)==normal,
                 "真实学习扣7SP只在独立快照，自动模式只清第一计数");
+            var soloQuest=QuestEligibilityTests.Quest(2679) with {Condition="[custom multi condition]",Npc=323,CompleteNpc=-1,IntData=[1,0,0,2],
+                Definition=new([new("pvp private expose",[new(0,2,null)],[])])};
+            var multiQuests=new QuestCatalog(new(){[2672]=quest,[2679]=soloQuest});
+            var multiOriginal=original with {ActiveMainQuests=[new(0,2679,1){AcceptanceId=Guid.NewGuid()},new(1,2672,262657){AcceptanceId=original.ActiveMainQuests[0].AcceptanceId}]};
+            var multiPlan=PvpTrainingSkillPlan.Prepare(multiOriginal,request,multiQuests,Learn)!;
+            That(multiPlan.After.QuestId==2672 && multiPlan.After.AcceptanceId==original.ActiveMainQuests[0].AcceptanceId &&
+                multiPlan.ActiveAfter.Single(row=>row.QuestId==2672).ConditionState==262656 &&
+                multiPlan.ActiveAfter.Single(row=>row.QuestId==2679).ConditionState==1,
+                "多条风云任务并存时训练加点优先绑定2672并只推进其训练计数，不误用2679或整体拒绝");
             Sql("CREATE TRIGGER training_abort AFTER INSERT ON character_pvp_training_skills BEGIN SELECT RAISE(ABORT,'training rollback'); END");
             Reject<SqliteException>(()=>repo.CommitPvpTrainingSkills(owner,plan),"训练快照写失败整个学习与任务事务回滚");
             var rolled=repo.LoadCharacter(owner,original.Slot);

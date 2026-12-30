@@ -16,6 +16,7 @@ internal static partial class PvpTrainingTcpTests
         SkillLearningTests.Run(resources.Archive, resources.Characters);
         await DailyAsync(source, root, resources);
         await PracticeAsync(source, root, resources);
+        await GunBladerAsync(source, root, resources);
         await using var f=new TcpTestFixture(source,Path.Combine(root,"pvp-training"),resources:resources);
         const string account="training-tcp";
         var repo=new CharacterRepository(f.Database,resources.Quests);

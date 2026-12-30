@@ -1178,9 +1178,17 @@ internal sealed partial class TcpPeer : IDisposable
         }
     });
 
+    public void ExpectFriendWithEndpoint(ushort friend)
+    {
+        var endpoints = Expect(0, 11).Body;
+        TestCheck.That(endpoints.Length == 23 && endpoints[0] == 1 && U16(endpoints, 1) == friend,
+            "好友刷新先补已上报的端点，不能写成本人或其他角色");
+        ExpectOtherPlayerActor(friend, channelNumber);
+    }
+
     // 选角就绪后的固定包序：先0x063D装扮预设已应用槽与列表，再720空正文与721五槽。
     // 自定义入城读取器读到124后须调用本方法，避免把这三包留给后续断言。
-    public void ReadWeeklyDungeon()
+    public void ReadWeeklyDungeon(ushort? onlineFriend = null)
     {
         AvatarPresetList = Expect(0, 1597).Body;
         TestCheck.That(AvatarPresetList.Length >= 2 && AvatarPresetList[1] is >= 1 and <= 6 &&
@@ -1215,6 +1223,7 @@ internal sealed partial class TcpPeer : IDisposable
         RaidSearchClock = Expect(0, 1232, [0]).Body;
         // 团队频道还会在 1232 之后追加一份 756 初始快照（§18.1：右键菜单依赖它）；普通频道没有。
         AccountFriendGroups = ExpectRaidSnapshotOr(1702).Body;
+        if (onlineFriend is { } friend) ExpectFriendWithEndpoint(friend);
         CharacterFriends = Expect(0, 273).Body;
         TestCheck.That(U32(CharacterFriends, 0) == 0, "登录以273静默恢复好友列表，不能用274伪造上下线事件");
         // 原生换频道/攻坚队频道直连时服务端不再重投冒险团整表（客户端把单行当成上线提示），
@@ -1350,7 +1359,7 @@ internal sealed partial class TcpPeer : IDisposable
         byte? recoveredPvpGrade = null, byte recoveredPowerTitle = 0, SkinStorageKey[]? recentSkins = null, int[]? knightShieldDeck = null,
         (int BuffId, int Remaining)? bossBuff = null, byte[]? strongwayHistory = null, byte[]? strongwayAccountRewards = null,
         int? hellLegendUntil = null, (int BuffId, int Value)[]? variousBuffs = null, byte[]? luckyProfessions = null,
-        bool luckyFatigueAcceleration = false, ushort[]? presentTownPeers = null)
+        bool luckyFatigueAcceleration = false, ushort[]? presentTownPeers = null, ushort? onlineFriend = null)
     {
         // 官方抓包中登录/入城从不下发 440；账号已看提示不回放，客户端集合保持为空。
         // 三类决斗入口直接绑定非房间地区10/0；仍逐包断言1379不应出现，不跳过未知包。
@@ -1623,6 +1632,12 @@ internal sealed partial class TcpPeer : IDisposable
                 TestCheck.That(packet.Kind == 0 && packet.Opcode == 1536 && packet.Body.Length == 5, "强袭每日信息在邮件前初始化");
                 AssaultDailyInfo = packet.Body;
                 packet = Read();
+                if (packet is { Kind: 0, Opcode: 1545 })
+                {
+                    TestCheck.That(packet.Body.Length == 268 && U32(packet.Body) == 2 && U32(packet.Body, 4) == 260 &&
+                        U32(packet.Body, 12) == 530 && U32(packet.Body, 16) <= 2, "选角时初始化队伍悬停的黎明额度和已用次数");
+                    packet = Read();
+                }
                 // DungeonIncountInfo 全部限次副本：强袭每日信息后逐个下发 NOTI 550（u32 副本 + u8 日剩余 + u8 周剩余）。
                 var enterCounts = new List<byte[]>();
                 while (packet.Kind == 0 && packet.Opcode == 550)
@@ -1743,7 +1758,7 @@ internal sealed partial class TcpPeer : IDisposable
                 "选角回放总力编队后安装本人的三名完整演员，满足开始前客户端门槛");
         }
         TagEvildomInfo = (tagEvildom ?? []).Select(opcode => Expect(0, opcode)).ToArray();
-        ReadWeeklyDungeon();
+        ReadWeeklyDungeon(onlineFriend);
         // 城镇跳跃 noti 0x06AB 固定在每周地下城/好友块之后；本人入城前，Join 先把同一场景的在场队友
         // 逐个投递完整入场帧集（官方 Full=02+03+23+22），因此这一段由调用方显式给出在场队友后逐帧核对。
         if (presentTownPeers is { Length: > 0 }) ReadTownPeerEntries(presentTownPeers);

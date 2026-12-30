@@ -30,12 +30,16 @@ internal sealed partial class GameSession
             CurrentParty?.Invoke() is not null || pendingRental is not null || HasPendingTownQuestCommit ||
             HasActiveDungeonContinuation || HasPendingQuestReplay || HasPendingFormalCard) return null;
         if (expected is not null && !ReferenceEquals(expected, Selected)) return null;
-        if (!combos.IsDefault && combos.Any(row => row.Job != Selected.Job || row.Grow != Selected.GrowType)) return null;
+        if (!combos.IsDefault && combos.Any(row => !MatchesPracticeCombo(Selected, row))) return null;
         pvpPractice = new(new(owner, this, Selected, SelectionEpoch), Guid.NewGuid(), ++pvpPracticeVersion)
         { Combos = combos.IsDefault ? [] : combos, Mode = arcade?.Mode, Rounds = arcade?.Allowed ?? [], RandomRounds = arcade?.RandomRounds ?? [] };
         SetState(SessionPhase.PvpRoom);
         return pvpPractice;
     });
+
+    // 连招目录按转职低位索引，觉醒阶段存在GrowType高位，比较时不能拿原始GrowType。
+    internal static bool MatchesPracticeCombo(Character selected, PvpPracticeCombo row) =>
+        row.Job == selected.Job && row.Grow == (selected.GrowType & 15);
 
     internal PvpPracticeRun? ReadPvpPractice() => owner.Execute(() => pvpPractice);
 

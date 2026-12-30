@@ -113,6 +113,14 @@ internal sealed class SocialHandler(ISocialStore store, SocialService service, O
                 // 角色好友/黑名单的增删不改变冒险团好友表：只补273，不重投1376（单行会被当成上线提示）。
                 service.Refresh(actor.Owner.Account, accountSnapshot: !friend && !block);
                 if (!friend && !block && result.Person is { } p) service.Refresh(p.Account);
+                // 290 只改添加者的名册。按落库的目标角色通知一次，发送时仍须是同一次选角。
+                if (opcode == CmdPacketType.ADD_UNITED_SERVER_FRIEND && result.Created && result.Person is { } added &&
+                    online.FindConnectionByCharacterId(added.Id) is { GuardedProbe: { } post } connection &&
+                    connection.Session.CaptureSocialActor() is { } recipient && recipient.Character.Id == added.Id &&
+                    !store.IsBlocked(added.Id, actor.Character.Id))
+                    post((ushort)NotiPacketType.SERVER_NOTICE_MESSAGE,
+                        ServerNoticePackets.Information($"{actor.Character.Name} 将你添加为好友。"),
+                        "character_friend_added_notice", recipient.IsCurrent);
             }
         }
         return CommandResult.Handled;

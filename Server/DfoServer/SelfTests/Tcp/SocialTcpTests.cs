@@ -67,11 +67,21 @@ internal static class SocialTcpTests
                 "连续两次保存仅通知本人，不向另一账号发布或写入分组");
             alpha.Send(1684); alpha.Expect(0, 1702, alphaGroups);
             alpha.Send(120); alpha.Expect(1, 120, [1, 0]);
-            alpha.Send(290, Build(w => { w.Write(beta.Id); w.Write((byte)2); WriteName(w, "SocialB"); }));
-            alpha.Expect(1, 290, [1]);
-            var friends = Refresh(alpha, 1, account: false);
-            That(U32(friends, 4) == 1 && fixture.Query("SELECT owner_id,target_id,kind FROM character_social_links") is [[long, long, 0L]],
-                "290提交后回真实全量好友且只建立单向边");
+            void ChangeFriend(bool add)
+            {
+                ushort op = add ? (ushort)290 : (ushort)291;
+                alpha.Send(op, Build(w => { if (add) w.Write(beta.Id); w.Write((byte)2); WriteName(w, "SocialB"); }));
+                alpha.Expect(1, op, [1]);
+                Refresh(alpha, add ? 1 : 0, account: false);
+                alpha.Barrier(); // 先确认处理完毕，再在对方连接上检查是否多发。
+            }
+            ChangeFriend(true);
+            That(fixture.Query("SELECT owner_id,target_id,kind FROM character_social_links") is [[long ownerId, long targetId, 0L]] &&
+                ownerId == alpha.Id && targetId == beta.Id, "290只建立添加者到目标的单向关系");
+            ExpectFriendNotice(beta, "SocialA");
+            ChangeFriend(true); beta.Barrier(); // 重复添加返回成功，不再弹窗。
+            ChangeFriend(false); beta.Barrier(); // 删除不提示。
+            ChangeFriend(true); ExpectFriendNotice(beta, "SocialA");
             beta.Barrier();
             Execute("UPDATE account_adventures SET name=CASE account WHEN 'sociala' THEN 'TeamA' ELSE 'TeamB' END,name_initialized=1");
             byte[] Named(byte mode, string value, string target = "SocialB", byte server = 2) => Build(w =>
@@ -88,12 +98,21 @@ internal static class SocialTcpTests
             string replyTarget = MessageName();
             That(replyTarget == "SocialA" && messageReader.BaseStream.Position == incoming.Length,
                 "接收方1vs1窗口按发送者寻址，不能把自己设为回复对象");
+            // 发送方自己那份回投：1vs1 用 36，名字格与附加串是本人，会话对象是对方（参考服抓包）。
+            alpha.Expect(0, 65, Build(w => { w.Write((byte)36); w.Write((byte)0); WriteName(w, "SocialA"); w.Write((byte)2);
+                WriteName(w, "一对一"); WriteName(w, "TeamA"); WriteName(w, "SocialB"); }));
             beta.Send(17, Named(40, "一对一回复", replyTarget));
+            // 回复方同样收到自己那份 36 回投，会话对象是对方。
+            beta.Expect(0, 65, Build(w => { w.Write((byte)36); w.Write((byte)0); WriteName(w, "SocialB"); w.Write((byte)2);
+                WriteName(w, "一对一回复"); WriteName(w, "TeamB"); WriteName(w, "SocialA"); }));
             alpha.Expect(0, 65, Build(w => { w.Write((byte)36); w.Write((byte)0); WriteName(w, "SocialB"); w.Write((byte)2);
                 WriteName(w, "一对一回复"); WriteName(w, "TeamB"); WriteName(w, "SocialB"); }));
             alpha.Send(17, Named(1, "悄悄话"));
             beta.Expect(0, 65, Build(w => { w.Write((byte)1); w.Write((byte)0); WriteName(w, "SocialA"); w.Write((byte)2);
                 WriteName(w, "悄悄话"); WriteName(w, "TeamA"); }));
+            // 悄悄话回投是 0x3D：名字格与附加串填对方，不带会话对象。
+            alpha.Expect(0, 65, Build(w => { w.Write((byte)61); w.Write((byte)0); WriteName(w, "SocialB"); w.Write((byte)2);
+                WriteName(w, "悄悄话"); WriteName(w, "TeamB"); }));
             beta.Send(17, Named(41, "悄悄话回复", "SocialA"));
             alpha.Expect(0, 65, Build(w => { w.Write((byte)41); w.Write((byte)0); WriteName(w, "SocialB"); w.Write((byte)2);
                 WriteName(w, "悄悄话回复"); WriteName(w, "TeamB"); }));
@@ -111,6 +130,9 @@ internal static class SocialTcpTests
                 "1538不造无消费者ACK，以真实120列表同步备注");
             alpha.Send(17, Named(36, "屏蔽测试")); alpha.Barrier();
             beta.NoFrame(150, "被拉黑者的1对1消息不投递", (0, 65));
+            ChangeFriend(false);
+            ChangeFriend(true);
+            beta.Barrier(); // 单向好友仍可保存，但不能借删后重加打扰已屏蔽自己的角色。
             beta.Send(119, BlockBody("SocialA", ""));
             beta.Expect(1, 119, Build(w => { w.Write((byte)1); w.Write(1u); WriteName(w, "SocialA"); })); Refresh(beta, 0, account: false);
             alpha.Send(1439, Build(w => { WriteName(w, "TeamB"); WriteName(w, "这是申请留言不是角色名"); w.Write((byte)1); WriteName(w, "发起方备注"); }));
@@ -120,18 +142,20 @@ internal static class SocialTcpTests
                 w.Write((byte)1); w.Write(outgoing ? (byte)1 : (byte)0); WriteName(w, name); WriteName(w, "这是申请留言不是角色名"); w.Write(0x7ffeae7fu);
             });
             Refresh(alpha, 1, Request(true, "TeamB")); Refresh(beta, 0, Request(false, "TeamA"));
+            alpha.Barrier(); beta.Barrier(); // 1439 保持原申请列表，不附加 502。
             beta.Send(1684);
             beta.Expect(0, 1702, Build(w => { for (byte group = 0; group < 4; group++) { w.Write(group); WriteName(w, ""); } }));
-            Refresh(beta, 0, Request(false, "TeamA"));
             beta.Send(1683, GroupRequest(betaIcons, betaNames)); beta.Expect(1, 1683, [1]);
             beta.Expect(0, 1702, betaGroups);
-            beta.Send(1684); beta.Expect(0, 1702, betaGroups); Refresh(beta, 0, Request(false, "TeamA"));
-            alpha.Send(1684); alpha.Expect(0, 1702, alphaGroups); Refresh(alpha, 1, Request(true, "TeamB"));
+            beta.Send(1684); beta.Expect(0, 1702, betaGroups);
+            alpha.Send(1684); alpha.Expect(0, 1702, alphaGroups);
             That(fixture.Query("SELECT count(*) FROM account_social_groups") is [[8L]], "两个账号各自保存四组，回放互不覆盖");
             That(fixture.Query("SELECT count(*) FROM account_social_links") is [[0L]], "申请仅保存pending");
             beta.Send(1440, Build(w => { WriteName(w, "TeamA"); w.Write((byte)4); WriteName(w, "队友"); }));
             beta.Expect(1, 1440, Build(w => { w.Write((byte)1); WriteName(w, "TeamA"); w.Write((byte)4); WriteName(w, "队友"); }));
-            Refresh(beta, 0); Refresh(alpha, 1);
+            // 建立双向好友时服务端先补对方 Actor（好友菜单要端点），再发名册与申请回放。
+            beta.ExpectOtherPlayerActor(alpha.Id, 10); Refresh(beta, 0);
+            alpha.ExpectOtherPlayerActor(beta.Id, 10); Refresh(alpha, 1);
             That(fixture.Query("SELECT count(*) FROM account_social_links") is [[2L]] &&
                 fixture.Query("SELECT count(*) FROM account_social_requests") is [[0L]], "接受双向好友和消费申请同次提交");
             That(fixture.Query("SELECT owner_account,memo,group_id FROM account_social_links ORDER BY owner_account") is
@@ -164,17 +188,14 @@ internal static class SocialTcpTests
                 }
                 beta.Expect(1, 7, [1]); beta.Expect(0, 2);
                 Refresh(alpha, 1, accountOnline: false, characterOnline: false, accountAdventure: "TeamB",
-                    presence: slot == 1 ? "SocialB" : null);
+                    presence: slot == 1 ? "SocialB" : null, departed: beta.Id);
                 if (slot == 1)
                 {
-                    long observed = fixture.UtcNow.ToUnixTimeSeconds() - 7200;
-                    fixture.Sql("UPDATE account_social_presence SET last_seen_unix=$p0 WHERE account='socialb'", observed);
-                    alpha.Send(1684); alpha.Expect(0, 1702, alphaGroups);
-                    Refresh(alpha, 1, accountOnline: false, characterOnline: false, accountAdventure: "TeamB",
-                        expectedOfflineElapsedSeconds: 7200);
+                    alpha.Send(1684); alpha.Expect(0, 1702, alphaGroups); alpha.Barrier();
                 }
-                beta.Select(slot);
+                beta.Select(slot, onlineFriend: alpha.Id);
                 Bytes(beta.AccountFriendGroups, betaGroups, "换角登录1702恢复账号四组，不退回默认或其他账号配置");
+                alpha.ExpectFriendWithEndpoint(beta.Id);
                 Refresh(alpha, 1, characterOnline: slot == 0, accountAdventure: "TeamB",
                     accountCharacter: slot == 0 ? "SocialB" : "SocialBAlt", presence: slot == 0 ? "SocialB" : null);
                 That(slot == 0 ? beta.Id == original : beta.Id != original,
@@ -207,17 +228,20 @@ internal static class SocialTcpTests
         await fixture.StopAsync(); await fixture.StartAsync("social-reopen", isolatedProcess: true);
         using (var alpha = Open(fixture, "sociala"))
         {
+            // 1684 不重发好友整表，离线时长必须在冷启动选角下发的 1376 上验证。
+            long observed = fixture.UtcNow.ToUnixTimeSeconds() - 7200;
+            fixture.Sql("UPDATE account_social_presence SET last_seen_unix=$p0 WHERE account='socialb'", observed);
             alpha.Select();
             Bytes(alpha.AccountFriendGroups, alphaGroups, "独立进程冷启动后1702恢复实际名称与图标");
             alpha.Send(1684); alpha.Expect(0, 1702, alphaGroups);
-            Refresh(alpha, 1, accountOnline: false, characterOnline: false);
+            alpha.Barrier(); VerifyCharacterPresence(alpha.CharacterFriends, 1, online: false);
             That(alpha.Id == alphaId && U32(alpha.CharacterFriends, 4) == 1 && alpha.AccountFriends[0] == 1,
                 "冷启动后登录恢复角色好友和账号好友");
-            VerifyAccountPresence(alpha.AccountFriends, false, "TeamB", "SocialB");
+            VerifyAccountPresence(alpha.AccountFriends, false, "TeamB", "SocialB", fixture.UtcNow.ToUnixTimeSeconds() - observed);
             That(fixture.Query("SELECT memo,group_id FROM account_social_links WHERE owner_account='sociala'") is [["发起方备注", 1L]],
                 "冷启动恢复申请者独立分组与备注");
             alpha.Send(291, Build(w => { w.Write((byte)2); WriteName(w, "SocialB"); }));
-            alpha.Expect(1, 291, [1]); Refresh(alpha, 0, accountOnline: false);
+            alpha.Expect(1, 291, [1]); Refresh(alpha, 0, account: false);
             alpha.Send(1441, Build(w => WriteName(w, "TeamB")));
             alpha.Expect(1, 1441, Build(w => { w.Write((byte)1); WriteName(w, "TeamB"); }));
             alpha.Expect(0, 1378, Build(w => WriteName(w, "TeamB"))); Refresh(alpha, 0);
@@ -283,35 +307,28 @@ internal static class SocialTcpTests
             }
             w.Write((byte)count);
             for (byte i = 0; i < count; i++) { w.Write(i); w.Write(i == 0 ? alpha.Id : beta.Id); w.Write(new byte[5]); }
-            w.Write((byte)0); w.Write((byte)0); w.Write(leader); w.Write(new byte[7]);
+            w.Write((byte)0); w.Write((byte)0); w.Write(leader); w.Write(new byte[6]);
+            if (count < 2) { w.Write((byte)0); return; }
+            w.Write((byte)3); w.Write(count);
+            for (int slot = 0; slot < count; slot++)
+            {
+                w.Write(0u); w.Write((ushort)0); w.Write((ushort)156);
+                w.Write((ushort)0); w.Write(0u);
+            }
         });
         byte[] Realtime(int count) => Build(w =>
         {
             w.Write((byte)count);
             for (byte i = 0; i < count; i++) { w.Write(i == 0 ? alpha.Id : beta.Id); w.Write((byte)100); w.Write((byte)0); w.Write(i); }
         });
-        void SceneInfo(TcpPeer peer)
-        {
-            peer.Expect(0, 9, Party(2)); peer.Expect(0, 153, Realtime(2));
-        }
+        // 入队由 Joined 给每人安装对方的 Actor；Updated 和 SceneChanged 各自只发一次四连。
         void PartyInfo(TcpPeer peer, int count)
         {
-            for (int i = 0; i < count; i++) peer.Expect(0, 2);
-            peer.Expect(0, 153, Build(w =>
-            {
-                w.Write((byte)count);
-                for (byte i = 0; i < count; i++) { w.Write(i == 0 ? alpha.Id : beta.Id); w.Write((byte)100); w.Write((byte)0); w.Write(i); }
-            }));
+            peer.Expect(0, 153, Realtime(count));
             var endpoints = peer.Expect(0, 11).Body;
             That(endpoints[0] == count && endpoints.Length == 1 + 22 * count && endpoints[11] == 0x75 && endpoints[12] == 0 && endpoints[22] == 100,
                 "队友UDP端点先于名册，端口以网络字节序发送且末字节为真实虚弱值（本组满体力=100），不覆盖城镇血条为零");
             peer.Expect(0, 9, Party(count));
-            peer.Expect(0, 11, endpoints);
-            peer.Expect(0, 153, Build(w =>
-            {
-                w.Write((byte)count);
-                for (byte i = 0; i < count; i++) { w.Write(i == 0 ? alpha.Id : beta.Id); w.Write((byte)100); w.Write((byte)0); w.Write(i); }
-            }));
             peer.Expect(0, 26, [0]);
         }
         alpha.Send(166); alpha.Expect(0, 153, [0]); alpha.Barrier();
@@ -334,7 +351,8 @@ internal static class SocialTcpTests
             w.Write((ushort)156); w.Write((ushort)100); w.Write(expectedAntiEvil); w.Write(0u);
         }));
         beta.Send(11, Peer(alpha.Id, 0, false)); beta.Expect(1, 11, [1, ..Build(w => w.Write(alpha.Id)), 0]);
-        PartyInfo(alpha, 2); PartyInfo(beta, 2);
+        alpha.ExpectOtherPlayerActor(beta.Id, 10); PartyInfo(alpha, 2);
+        beta.ExpectOtherPlayerActor(alpha.Id, 10); PartyInfo(beta, 2);
         alpha.Expect(0, 2); alpha.Expect(0, 8, Peer(beta.Id, 0, false));
         alpha.Barrier(); beta.Barrier();
         alpha.Send(166); alpha.Expect(0, 153, Realtime(2)); alpha.Barrier();
@@ -363,35 +381,43 @@ internal static class SocialTcpTests
             That(changed.Length == 45 && changed[33] == 0xf5 && changed[34] == 0,
                 "队员端口变化只刷新实际端点，不重建Actor或队伍名册");
         }
-        // 组队状态下从独立房间到公共地图，再离开并返回；每次场景绑定后恢复相同队伍。
-        alpha.Send(1426); alpha.SendBarrier(); alpha.Batch((0, 23), (0, 24)); SceneInfo(alpha); alpha.Expect(1, 1347, [1]);
+        // 从房间进城会重建对象；同城换区保留对象，已知同伴只更新状态和坐标。
+        alpha.Send(1426); EnterTown(alpha);
+        alpha.ExpectOtherPlayerActor(beta.Id, 10); PartyInfo(alpha, 2); alpha.Barrier();
         beta.Barrier();
-        beta.Send(1426); beta.SendBarrier(); beta.Batch((0, 23), (0, 24), (0, 2), (0, 3), (0, 23), (0, 22));
-        SceneInfo(beta); beta.Expect(1, 1347, [1]);
-        alpha.Batch((0, 2), (0, 3), (0, 23), (0, 22)); alpha.Barrier();
-        // 对应实机现场：两人先后走门进入同一区域，期间不能发会清队伍槽的NOTI6或重发端点。
+        beta.Send(1426); EnterTown(beta);
+        beta.ExpectOtherPlayerActor(alpha.Id, 10); beta.Batch((0, 3), (0, 23), (0, 22));
+        PartyInfo(beta, 2); beta.Barrier();
+        alpha.ExpectOtherPlayerActor(beta.Id, 10); alpha.Batch((0, 3), (0, 23), (0, 22)); alpha.Barrier();
         foreach (var step in new[] { (Area: (byte)2, Previous: (byte)0, X: (ushort)1085, Y: (ushort)249),
             (Area: (byte)0, Previous: (byte)2, X: (ushort)629, Y: (ushort)196) })
         {
             alpha.Send(36, Area(38, step.Area, step.X, step.Y, 38, step.Previous, kind: 5));
-            alpha.Batch((0, 23), (0, 24)); SceneInfo(alpha); alpha.Barrier();
+            alpha.Batch((0, 23), (0, 24)); PartyInfo(alpha, 2); alpha.Barrier();
             alpha.Send(166); alpha.Expect(0, 153, Realtime(2)); alpha.Barrier();
             beta.Expect(0, 23, AreaNotice(alpha.Id, 38, step.Area, step.X, step.Y)); beta.Barrier();
             beta.Send(36, Area(38, step.Area, step.X, step.Y, 38, step.Previous, kind: 5));
-            beta.Batch((0, 23), (0, 24), (0, 2), (0, 3), (0, 23), (0, 22)); SceneInfo(beta); beta.Barrier();
-            alpha.Batch((0, 2), (0, 3), (0, 23), (0, 22)); alpha.Barrier();
+            beta.Batch((0, 23), (0, 24), (0, 3), (0, 23), (0, 22)); PartyInfo(beta, 2); beta.Barrier();
+            alpha.Batch((0, 3), (0, 23), (0, 22)); alpha.Barrier();
         }
-        alpha.Send(36, Area(38, 1, 450, 234, 38, 0)); alpha.SendBarrier();
-        alpha.Batch((0, 23), (0, 24), (0, 1379)); SceneInfo(alpha); alpha.Expect(1, 1347, [1]);
+        alpha.Send(36, Area(38, 1, 450, 234, 38, 0)); EnterTown(alpha, room: true);
+        alpha.ExpectOtherPlayerActor(beta.Id, 10); alpha.Expect(0, 23);
+        alpha.ExpectOtherPlayerActor(beta.Id, 10); PartyInfo(alpha, 2); alpha.Barrier();
         beta.Expect(0, 23, AreaNotice(alpha.Id, 38, 1, 450, 234)); beta.Barrier();
-        alpha.Send(1426); alpha.SendBarrier(); alpha.Batch((0, 23), (0, 24), (0, 2), (0, 3), (0, 23), (0, 22));
-        SceneInfo(alpha); alpha.Expect(1, 1347, [1]);
-        beta.Batch((0, 2), (0, 3), (0, 23), (0, 22)); beta.Barrier();
+        alpha.Send(1426); EnterTown(alpha);
+        alpha.ExpectOtherPlayerActor(beta.Id, 10); alpha.Batch((0, 3), (0, 23), (0, 22));
+        PartyInfo(alpha, 2); alpha.Barrier();
+        beta.Batch((0, 3), (0, 23), (0, 22)); beta.Barrier();
         alpha.Send(14, [1]); alpha.Expect(1, 14, [1]); PartyInfo(alpha, 1);
         beta.Expect(0, 10, [1, 0]); beta.Expect(0, 9, Party(0, true));
-        beta.Expect(0, 9, Party(1));
         alpha.Send(13); alpha.Expect(1, 13, [1]); alpha.Expect(0, 9, Party(0, true));
-        beta.Expect(0, 9, Party(0, true));
+        beta.Barrier(); // 已被移出的角色没有查目录，不应再收到队长的名册。
+    }
+    static void EnterTown(TcpPeer peer, bool room = false)
+    {
+        peer.Batch((0, 23), (0, 24));
+        if (room) peer.Expect(0, 1379);
+        if (peer.TownJump) peer.ExpectTownJump(true);
     }
     static void VerifyPartyDirectory(TcpTestFixture fixture)
     {
@@ -403,46 +429,52 @@ internal static class SocialTcpTests
             fixture.Sql("INSERT INTO character_completed_quests(character_id,quest_id) VALUES($p0,3145)", peer.Id);
             peer.Select(prepared: true);
         }
-        leader.Send(1426); leader.Batch((0, 23), (0, 24)); leader.Barrier();
-        observer.Send(1426); observer.Batch((0, 23), (0, 24), (0, 2), (0, 3), (0, 23), (0, 22));
+        leader.Send(1426); EnterTown(leader); leader.Barrier();
+        observer.Send(1426); EnterTown(observer); observer.Batch((0, 2), (0, 3), (0, 23), (0, 22));
         leader.Batch((0, 2), (0, 3), (0, 23), (0, 22)); leader.Barrier(); observer.Barrier();
         leader.Send(36, Area(38, 2, 1085, 249, 38, 0, kind: 5)); leader.Batch((0, 23), (0, 24));
         observer.Expect(0, 23, AreaNotice(leader.Id, 38, 2, 1085, 249));
         observer.Send(36, Area(38, 2, 1085, 249, 38, 0, kind: 5));
-        observer.Batch((0, 23), (0, 24), (0, 2), (0, 3), (0, 23), (0, 22));
-        leader.Batch((0, 2), (0, 3), (0, 23), (0, 22)); leader.Barrier(); observer.Barrier();
+        observer.Batch((0, 23), (0, 24), (0, 3), (0, 23), (0, 22));
+        leader.Batch((0, 3), (0, 23), (0, 22)); leader.Barrier(); observer.Barrier();
         leader.Send(12, Convert.FromHexString("000404000000000500000000000007"));
         byte[] created = OwnInformation();
         That(created.Length == 56 && created[12] == 4 && created[14] == 4 && created[19] == 5 && created[36] == 7 &&
             created[37] == 1 && created[38] == 0 && U16(created, 39) == leader.Id,
             "真实创建按钮请求返回完整预设标题、容量、难度及单人名册，没有伪造通用ACK");
-        observer.Expect(0, 9, created);
-        // 同屏队长可邀请异区队员；未打开J查询的旁观者也必须先得到被引用的Actor。
+        observer.Barrier(); // 未打开 J 面板不接收无关队伍的自动广播。
+        // 主动查询过目录的观察者应先得到异区队员的 Actor，再收到更新后的队伍。
         using (var guest = Open(fixture, "panelc"))
         {
             guest.Create("PanelC");
             fixture.Sql("INSERT INTO character_completed_quests(character_id,quest_id) VALUES($p0,3145)", guest.Id);
             guest.Select(prepared: true); guest.Barrier();
+            observer.Send(1404, Query(observer.Id, kind: 0));
+            observer.Expect(0, 9, DirectoryPage(created));
             leader.Send(10, Build(w => { w.Write(guest.Id); w.Write((byte)0); w.Write(0u); w.Write(new byte[6]); }));
             leader.Expect(1, 10, [1]); guest.Expect(0, 2); guest.Expect(0, 7);
+            // 邀请也触发目录刷新。等观察者收到原单人页，再接受邀请，避免两次刷新合并。
+            observer.Expect(0, 9, DirectoryPage(created));
             guest.Send(11, Build(w => { w.Write(leader.Id); w.Write((byte)0); w.Write(0u); }));
             guest.Expect(1, 11, [1, ..Build(w => w.Write(leader.Id)), 0]);
-            leader.Batch((0, 2), (0, 2), (0, 153), (0, 11));
+            leader.ExpectOtherPlayerActor(guest.Id, 10); leader.Batch((0, 153), (0, 11));
             byte[] joined = leader.Expect(0, 9).Body;
             leader.Batch((0, 26), (0, 2), (0, 8));
-            guest.Batch((0, 2), (0, 2), (0, 153), (0, 11)); guest.Expect(0, 9, joined);
+            guest.ExpectOtherPlayerActor(leader.Id, 10); guest.Batch((0, 153), (0, 11)); guest.Expect(0, 9, joined);
             guest.Batch((0, 26));
             byte[] remoteMember = observer.Expect(0, 2).Body;
             That(remoteMember[0] == 0 && U16(remoteMember, 121) == guest.Id,
                 "被动名册也先安装异区队员公开Actor，不创建同屏坐标或实体");
-            observer.Expect(0, 9, joined);
+            That(joined[^33] == 3 && U32(joined, joined.Length - 32) == 2, "队内名册含两行悬停资料");
+            byte[] publicPage = DirectoryPage([..joined[..^33], 0]);
+            observer.Expect(0, 9, publicPage);
             // 本人打开目录时已有异区队友，查询不能再次安装队友Actor并改变队伍成员引用。
-            byte[] ownQuery = joined.ToArray(); ownQuery[2] = 1; ownQuery[3] = 0;
+            byte[] ownQuery = publicPage;
             guest.Send(1404, Query(guest.Id, kind: 0)); guest.Expect(0, 9, ownQuery); guest.Barrier();
             guest.Send(13); guest.Expect(1, 13, [1]); guest.Expect(0, 9);
             Bytes(OwnInformation(), created, "异区队员离开后保留原队长及设置");
-            observer.Expect(0, 9, created);
-            byte[] remainingQuery = created.ToArray(); remainingQuery[2] = 1; remainingQuery[3] = 0;
+            byte[] remainingQuery = DirectoryPage(created);
+            observer.Expect(0, 9, remainingQuery);
             var formerLeader = guest.Expect(0, 2).Body;
             That(U16(formerLeader, 121) == leader.Id, "离队后查询别人的异区队伍仍补齐公开资料");
             guest.Expect(0, 9, remainingQuery);
@@ -458,42 +490,30 @@ internal static class SocialTcpTests
         That(U16(edited, 4) == U16(created, 4) && edited[12] == 0 && U32(edited, 13) == 8 &&
             DecodeName(edited, 17, 8) == "一起冒险" && edited[26] == 3 && U32(edited, 42) == 1234,
             "修改队伍保留原ID，完整回放自定义标题、人数及副本设置");
-        observer.Expect(0, 9, edited);
+        observer.Expect(0, 9, DirectoryPage(edited));
         leader.Send(12, Build(w => { w.Write((byte)1); w.Write((byte)5); w.Write((byte)3); w.Write(1234u);
             w.Write((byte)2); w.Write((ushort)0); w.Write((byte)0); w.Write((byte)1); w.Write((ushort)0); }));
         edited = OwnInformation();
         That(edited[12] == 5 && edited[14] == 3 && edited[23] == 1 && U32(edited, 30) == 1234 && edited[36] == 7,
             "原生快捷标题更新使用14字节布局，保留原招募选项并正确回填目标副本");
-        observer.Expect(0, 9, edited);
+        observer.Expect(0, 9, [0, 0, 0, 0]); // 队伍由 kind 0 切到 1，原查询变为空页。
+        observer.Send(1404, Query(observer.Id)); observer.Expect(0, 9, DirectoryPage(edited));
         observer.Send(7); observer.Batch((0, 6), (1, 7), (0, 2)); leader.Expect(0, 6);
         observer.Select(prepared: true);
-        observer.Send(1426); observer.Batch((0, 23), (0, 24));
+        observer.Send(1426); EnterTown(observer);
         observer.Send(36, Area(38, 2, 1085, 249, 38, 0, kind: 5));
-        // 目录由独立投影发布，可穿插在切图通知中；仍逐包核对切图顺序及唯一完整名册。
-        bool directoryReceived = false;
-        foreach (ushort opcode in new ushort[] { 23, 24, 2, 3, 23, 22 })
-        {
-            var packet = observer.Read();
-            if (packet.Kind == 0 && packet.Opcode == 9)
-            {
-                That(!directoryReceived, "回城名册只刷新一次");
-                Bytes(packet.Body, edited, "回城名册保留完整队伍设置");
-                directoryReceived = true;
-                packet = observer.Read();
-            }
-            That(packet.Kind == 0 && packet.Opcode == opcode,
-                $"回城切图包序：期望0/{opcode}，实际{packet.Kind}/{packet.Opcode}");
-        }
-        leader.Batch((0, 2), (0, 3), (0, 23), (0, 22));
-        if (!directoryReceived) observer.Expect(0, 9, edited);
-        leader.Send(15, new byte[4]); leader.Batch((0, 6), (1, 15), (0, 3), (0, 1536), (0, 27));
+        // 换角后旧查询失效，重新打开 J 面板才有本次选角的目录。
+        observer.Batch((0, 23), (0, 24), (0, 2), (0, 3), (0, 23), (0, 22));
+        leader.Batch((0, 2), (0, 3), (0, 23), (0, 22)); observer.Barrier();
+        observer.Send(1404, Query(observer.Id)); observer.Expect(0, 9, DirectoryPage(edited));
+        leader.Send(15, new byte[4]); leader.Batch((0, 3), (1, 15), (0, 3), (0, 27));
+        leader.Expect(0, 1487, new byte[9]); // 首次选图同步未领取的段位、分数和剩余时间。
         observer.Expect(0, 6);
-        var hidden = observer.Expect(0, 9).Body;
-        That(hidden.Length == 11 && hidden[9] == 3 && U16(hidden, 4) == U16(created, 4),
-            "队长打开副本选择后，其他玩家移除其城镇招募行");
+        observer.Expect(0, 9, [0, 0, 0, 0]); // 选图中的队长不在城镇招募列表。
         leader.Send(132); leader.Batch((1, 132), (0, 3), (0, 23), (0, 24), (0, 2), (0, 3), (0, 23), (0, 22));
+        if (leader.TownJump) leader.ExpectTownJump(true);
         observer.Batch((0, 2), (0, 3), (0, 23), (0, 22));
-        observer.Expect(0, 9, edited);
+        observer.Expect(0, 9, DirectoryPage(edited));
         // 真实J面板通过1404查询；增量名册正确不代表列表已经绘制。
         byte[] Query(ushort actor, string keyword = "", ushort page = 0, byte kind = 1) => Build(w =>
         {
@@ -502,7 +522,7 @@ internal static class SocialTcpTests
             var text = DfoServer.Game.Characters.CharacterName.Encoding.GetBytes(keyword);
             w.Write(text); w.Write(new byte[32 - text.Length]);
         });
-        byte[] queryResult = edited.ToArray(); queryResult[2] = 1; queryResult[3] = 0;
+        byte[] queryResult = DirectoryPage(edited);
         observer.Send(1404, Query(observer.Id)); observer.Expect(0, 9, queryResult);
         observer.Send(1404, Query(observer.Id, "无匹配")); observer.Expect(0, 9, [0, 0, 0, 0]);
         observer.Send(1404, Query(observer.Id, page: 100)); observer.Expect(0, 9, [0, 0, 1, 0]);
@@ -539,20 +559,21 @@ internal static class SocialTcpTests
         observer.Send(1404, nativeQuery); observer.Expect(0, 9, [0, 0, 0, 0]);
         leader.Send(12, Convert.FromHexString("010404000000000500000000000007"));
         edited = OwnInformation();
-        queryResult = edited.ToArray(); queryResult[2] = 1; queryResult[3] = 0;
+        queryResult = DirectoryPage(edited);
         RemoteDirectory();
         // 切区后的查询、异区创建与队长切区都必须继续发现当前队伍。
         leader.Send(13); leader.Expect(1, 13, [1]); leader.Expect(0, 9);
         observer.Expect(0, 9, [0, 0, 0, 0]);
         leader.Send(12, Convert.FromHexString("000404000000000500000000000007"));
         edited = OwnInformation();
-        queryResult = edited.ToArray(); queryResult[2] = 1; queryResult[3] = 0;
+        queryResult = DirectoryPage(edited);
         RemoteDirectory();
         leader.Send(36, Area(38, 0, 629, 196, 38, 2));
-        leader.Batch((0, 23), (0, 24), (0, 2), (0, 3), (0, 23), (0, 22)); OwnSceneInformation();
-        observer.Batch((0, 2), (0, 3), (0, 23), (0, 22)); observer.Expect(0, 9, queryResult);
+        leader.Batch((0, 23), (0, 24), (0, 3), (0, 23), (0, 22)); OwnSceneInformation();
+        observer.Batch((0, 3), (0, 23), (0, 22)); observer.Expect(0, 9, queryResult);
         leader.Send(36, Area(38, 1, 450, 234, 38, 0));
-        leader.Batch((0, 23), (0, 24), (0, 1379)); OwnSceneInformation();
+        EnterTown(leader, room: true);
+        leader.ExpectOtherPlayerActor(observer.Id, 10); leader.Expect(0, 23); OwnSceneInformation();
         // 前次同区目录异步发布可能晚于队长本人的切区响应，仅接受相同查询结果的一次重放。
         var departure = observer.Read();
         if (departure is { Kind: 0, Opcode: 9 })
@@ -591,59 +612,74 @@ internal static class SocialTcpTests
 
         void OwnSceneInformation()
         {
-            leader.Expect(0, 9, edited); leader.Expect(0, 153, Build(w =>
+            leader.Expect(0, 153, Build(w =>
             {
                 w.Write((byte)1); w.Write(leader.Id); w.Write((byte)100); w.Write((byte)0); w.Write((byte)0);
             }));
+            leader.Expect(0, 11, [0]); leader.Expect(0, 9, edited); leader.Expect(0, 26, [0]);
+        }
+
+        static byte[] DirectoryPage(byte[] roster)
+        {
+            var page = roster.ToArray(); page[2] = 1; page[3] = 0;
+            return page;
         }
 
         byte[] OwnInformation()
         {
-            leader.Batch((0, 2), (0, 153), (0, 11));
+            leader.Batch((0, 153), (0, 11));
             byte[] body = leader.Expect(0, 9).Body;
             leader.Batch((0, 26));
             return body;
         }
     }
+    static void ExpectFriendNotice(TcpPeer recipient, string sender) =>
+        recipient.Expect(0, 502, Build(w => { w.Write((byte)0); WriteName(w, $"{sender} 将你添加为好友。"); }));
+
     static void VerifyCharacterPresenceEvents(TcpTestFixture fixture)
     {
         using var observer = Open(fixture, "presencewatch");
         using var never = Open(fixture, "presencenever");
         observer.Create("PresWatch"); never.Create("PresNever");
         observer.Select();
-        var states = new Dictionary<string, bool> { ["PresencePeer"] = true, ["PresNever"] = false };
+        var states = new Dictionary<string, bool>();
+        ushort peerId;
         using (var peer = Open(fixture, "presencepeer"))
         {
-            peer.Create("PresencePeer"); peer.Select();
+            peer.Create("PresencePeer"); peer.Create("PresAlt");
+            peer.Select(); peerId = peer.Id;
             observer.Barrier(); peer.Barrier();
-            foreach (var target in new[] { (peer.Id, Name: "PresencePeer"), (never.Id, Name: "PresNever") })
+            // 添加未选中的小号时故意带上在线主号的 ID，不能按客户端提示或同账号误投。
+            foreach (var (hint, name, online) in new[] { (peerId, "PresencePeer", true), (peerId, "PresAlt", false), (never.Id, "PresNever", false) })
             {
-                observer.Send(290, Build(w => { w.Write(target.Id); w.Write((byte)2); WriteName(w, target.Name); }));
+                observer.Send(290, Build(w => { w.Write(hint); w.Write((byte)2); WriteName(w, name); }));
                 observer.Expect(1, 290, [1]);
-                Refresh(observer, target.Id == peer.Id ? 1 : 2,
-                    characterStates: target.Id == peer.Id ? null : states);
+                states.Add(name, online);
+                Refresh(observer, states.Count, characterStates: states, account: false);
+                if (online) ExpectFriendNotice(peer, "PresWatch");
             }
-            observer.Send(1684); observer.Expect(0, 1702); Refresh(observer, 2, characterStates: states);
+            observer.Send(1684); observer.Expect(0, 1702); observer.Barrier(); peer.Barrier();
+            never.NoFrame(200, "未选角的目标不收到角色好友提示", (0, 502));
             peer.Send(7); peer.Expect(1, 7, [1]); peer.Expect(0, 2);
             states["PresencePeer"] = false;
-            Refresh(observer, 2, characterOnline: false, presence: "PresencePeer", characterStates: states);
+            Refresh(observer, states.Count, characterOnline: false, presence: "PresencePeer", departed: peerId, characterStates: states, account: false);
             observer.Send(7); observer.Expect(1, 7, [1]); observer.Expect(0, 2);
             observer.Select();
-            VerifyCharacterPresence(observer.CharacterFriends, 2, states: states);
+            VerifyCharacterPresence(observer.CharacterFriends, states.Count, states: states);
             That(fixture.Query("SELECT count(*) FROM account_social_presence WHERE account='presencenever'") is [[0L]],
                 "从未就绪的好友没有最近在线记录，重登入城与已离线好友一样仅回放273，不发送退出提示");
             observer.Barrier();
             peer.Select(); states["PresencePeer"] = true;
-            Refresh(observer, 2, presence: "PresencePeer", characterStates: states);
+            Refresh(observer, states.Count, presence: "PresencePeer", characterStates: states, account: false);
             observer.Barrier(); peer.Barrier();
         }
         states["PresencePeer"] = false;
-        Refresh(observer, 2, characterOnline: false, presence: "PresencePeer", characterStates: states);
+        Refresh(observer, states.Count, characterOnline: false, presence: "PresencePeer", departed: peerId, characterStates: states, account: false);
         observer.Barrier();
     }
     static byte[] Refresh(TcpPeer peer, int count, byte[]? requests = null, bool accountOnline = true,
         bool characterOnline = true, string? accountAdventure = null, string? accountCharacter = null,
-        long? expectedOfflineElapsedSeconds = null, string? presence = null,
+        string? presence = null, ushort? departed = null,
         IReadOnlyDictionary<string, bool>? characterStates = null, bool account = true)
     {
         var body = peer.Expect(0, 273).Body;
@@ -655,15 +691,10 @@ internal static class SocialTcpTests
                 WriteName(w, presence); w.Write(characterOnline ? (byte)1 : (byte)0); w.Write((byte)0);
             }));
         // 离线事件还会把客户端缓存的 Actor 清掉（NOTI6 只带 u16 id），否则右键菜单仍按"同频道在线"给选项。
-        if (presence is not null && !characterOnline)
-        {
-            var leave = peer.Read();
-            That(leave is { Kind: 0, Opcode: 6 } && leave.Body.Length == 2, "好友离线时清掉客户端缓存的Actor");
-        }
+        if (departed is { } id) peer.Expect(0, 6, Build(w => w.Write(id)));
         // 角色好友/黑名单的增删不改变冒险团好友表，服务端此时不再重投1376（单行会被客户端当成上线提示）。
         if (account)
-            VerifyAccountPresence(peer.Expect(0, 1376).Body, accountOnline, accountAdventure, accountCharacter,
-                expectedOfflineElapsedSeconds);
+            VerifyAccountPresence(peer.Expect(0, 1376).Body, accountOnline, accountAdventure, accountCharacter);
         var receivedRequests = peer.Expect(0, 1377).Body;
         if (requests is not null) That(receivedRequests.AsSpan().SequenceEqual(requests), "申请方向、发起方冒险团、留言和时间按原生通知中心协议投递");
         return body;

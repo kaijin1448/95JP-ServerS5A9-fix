@@ -33,7 +33,8 @@ internal sealed record SocialRow(SocialLink Link, byte Server, ushort Channel, b
 // 因为客户端把「行数==1 且频道非零」的1376当成好友上线提示。
 internal sealed record SocialView(SocialRow[] Characters, SocialRow[] Accounts, AccountFriendRequest[] Requests,
     Func<bool> IsCurrent, ushort? ChangedCharacter = null, string? ChangedAccount = null, bool AccountSnapshot = true);
-internal sealed record SocialResult(ushort Error, SocialPerson? Person = null)
+// Created：本次真的新建了一条关系（不是"已存在"的幂等回放），用于避免重复提示对方。
+internal sealed record SocialResult(ushort Error, SocialPerson? Person = null, bool Created = false)
 {
     public bool Accepted => Error == 0;
 }

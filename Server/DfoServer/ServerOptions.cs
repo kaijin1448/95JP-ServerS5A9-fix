@@ -24,7 +24,7 @@ internal sealed record ServerOptions
     // 嵌入服务进程的 GM 网页站点；0 表示关闭。监听随 ListenAddress，管理路由默认仅接受本机来源。
     public int GmWebPort { get; init; }
     // GM 令牌门（--gm-token / S5A9_GM_TOKEN）：配置后远端凭令牌访问 /gm/* 与 /api/*，未配置时保持仅本机。
-    // 令牌只放请求头 X-GM-Token、Cookie 或查询串 k；本机回环来源仍免令牌，Host 端口、Origin 与 X-GM-Request 不变。
+    // 令牌只放请求头 X-GM-Token 或 /gm/session 换来的会话 Cookie；本机回环来源仍免令牌，Host 端口、Origin 与 X-GM-Request 不变。
     public string? GmToken { get; init; }
     // 充值页独立于管理开关，正式启动默认HTTP23104；测试可分配隔离端口。
     public int RechargeWebPort { get; init; } = 23104;

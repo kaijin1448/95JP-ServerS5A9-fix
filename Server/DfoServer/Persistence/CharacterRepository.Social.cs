@@ -139,7 +139,8 @@ internal sealed partial class CharacterRepository : ISocialStore
             if (command.ExecuteNonQuery() != 1) throw new InvalidOperationException("被拉黑计分同步失败");
         }
         tx.Commit();
-        return new SocialResult(0, target);
+        // 只有新增才要提示对方：重复提交同一好友是幂等回放，不该再弹一次。
+        return new SocialResult(0, target, Created: !remove);
     });
 
     public SocialLink[] AccountFriends(string account)

@@ -8,6 +8,7 @@ using Microsoft.Data.Sqlite;
 using DfoServer.Game.Session;
 using DfoServer.GameWorld.Pvp;
 using DfoServer.GameWorld.Towns;
+using DfoServer.Network.Handlers;
 using DfoServer.Persistence;
 using static DfoServer.Testing.TestCheck;
 
@@ -150,7 +151,21 @@ internal static class PvpTrainingSessionTests
             That(PvpTrainingEntry.PrepareCombo(awakened,quest,[combo with {Grow=3}]) is not null &&
                 PvpTrainingEntry.PrepareCombo(awakened,quest,[combo with {Grow=19}]) is null &&
                 PvpTrainingEntry.PrepareCombo(awakened,quest,[combo]) is null,
-                "觉醒角色按GrowType&15匹配转职连招目录（高位覚醒阶段不参与目录键），不按原始未掩码高位值比对");
+                "觉醒角色按GrowType&15匹配转职连招目录（高位觉醒阶段不参与目录键），不按原始未掩码高位值比对");
+            var soloQuest=QuestEligibilityTests.Quest(2679) with {Condition="[custom multi condition]",Npc=323,CompleteNpc=-1,IntData=[1,0,0,2],
+                Definition=new([new("pvp private expose",[new(0,2,null)],[])])};
+            var bothCatalog=new QuestCatalog(new(){[2672]=quest,[2679]=soloQuest});
+            var bothActive=new ActiveMainQuest[]{new(0,2679,1){AcceptanceId=Guid.NewGuid()},new(1,2672,262656){AcceptanceId=Guid.NewGuid()}};
+            var gunblader=awakened with {Job=15,GrowType=34,ActiveMainQuests=bothActive};
+            var gunCombo=combo with {Job=15,Grow=2};
+            var picked=PvpTrainingHandler.SelectTrainingCandidate(gunblader,bothCatalog,q=>q.Id==2672
+                ? PvpTrainingEntry.PrepareCombo(gunblader,q,[gunCombo]) : PvpTrainingEntry.PrepareCombo(gunblader,q,[]));
+            That(picked is not null && picked.Quest.QuestId==2672 && picked.Combos.Single()==gunCombo,
+                "枪剑士同时接取2672与2679时按请求跳过不适用的2679，仍可选中连招任务入场，不再要求全局仅一条候选");
+            That(GameSession.MatchesPracticeCombo(gunblader,gunCombo) &&
+                !GameSession.MatchesPracticeCombo(gunblader,gunCombo with {Grow=34}) &&
+                !GameSession.MatchesPracticeCombo(gunblader,gunCombo with {Job=0}),
+                "普通练习的连招归属同样按GrowType&15比较，觉醒高位不被误判为其它转职或未掩码值");
             var comboRoom=fresh.BeginPvpTraining(Combo)!;
             var comboTrigger=new QuestClientCondition(0x20,0,0);
             That(comboRoom.Run.Entry.IsCombo && comboRoom.Run.Entry.Mode is null && comboRoom.Run.Entry.Rounds.IsEmpty &&

@@ -83,11 +83,13 @@ internal static class SocialTests
                 cmd.ExecuteNonQuery();
             }
             long Scalar(string sql) { using var cmd = db.CreateCommand(); cmd.CommandText = sql; return Convert.ToInt64(cmd.ExecuteScalar()); }
-            That(repo.ChangeCharacterLink(actor, "SocialB", false, false, "", now).Accepted &&
+            var added = repo.ChangeCharacterLink(actor, "SocialB", false, false, "", now);
+            That(added.Accepted && added.Created &&
                 repo.CharacterLinks(other.Character.Id, false).Length == 0 &&
                 repo.LoadCharacter(b, 0).BlacklistCount == 0, "普通好友只修改添加者单向关系，不改变被拉黑计分");
-            That(repo.ChangeCharacterLink(actor, "SocialB", false, false, "", now).Accepted &&
-                repo.CharacterLinks(actor.Character.Id, false).Length == 1, "重复添加普通好友幂等");
+            var again = repo.ChangeCharacterLink(actor, "SocialB", false, false, "", now);
+            That(again.Accepted && !again.Created &&
+                repo.CharacterLinks(actor.Character.Id, false).Length == 1, "重复添加普通好友幂等且不标记新建，避免重复提示对方");
             That(!repo.ChangeCharacterLink(actor, "SocialA", false, false, "", now).Accepted &&
                 !repo.ChangeCharacterLink(actor, "Absent", false, false, "", now).Accepted, "自己与不存在的好友拒绝");
             That(repo.ChangeCharacterLink(other, "SocialA", true, false, "备注", now).Accepted &&
