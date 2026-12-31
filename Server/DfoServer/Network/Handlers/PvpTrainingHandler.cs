@@ -16,7 +16,7 @@ namespace DfoServer.Network.Handlers;
 
 // 普通练习与任务连招、街机各有独立实例，不把普通练习或裸33进度当任务训练胜利。
 internal sealed class PvpTrainingHandler(PvpArcadeCatalog arcade,PvpPracticeComboCatalog combos,QuestCatalog quests,ServerLog log,
-    ItemCatalog items,GoldLimitCatalog goldLimits,EpicPieceCatalog pieces,DfoServer.GameWorld.Characters.SkillLearningCatalog skills,
+    CharacterStatComputer stats, ItemCatalog items,GoldLimitCatalog goldLimits,EpicPieceCatalog pieces,DfoServer.GameWorld.Characters.SkillLearningCatalog skills,
     PvpMissionBook? missionBook = null, PvpMissionProjection? missions = null) : IGameCommandModule
 {
     public void Register(GameCommandRegistry commands)
@@ -89,9 +89,7 @@ internal sealed class PvpTrainingHandler(PvpArcadeCatalog arcade,PvpPracticeComb
             else
             {
                 bool Current() => context.Session.CanPublishPvpPractice(practice);
-                using var publication = context.Sender.QueuePublication(Current);
-                await context.Reply(CmdPacketType.MAKE_PVP_ROOM, PvpTrainingPackets.Created(), "pvp_practice_created", Current);
-                await context.Notify(NotiPacketType.PVP_ROOM_INFO, PracticeRoom(practice.Actor.Character), "pvp_practice_room", Current);
+                await PublishEntryAsync(context, practice.Actor.Character, PracticeRoom(practice.Actor.Character), "pvp_practice", Current);
             }
             return CommandResult.Handled;
         }
@@ -107,9 +105,7 @@ internal sealed class PvpTrainingHandler(PvpArcadeCatalog arcade,PvpPracticeComb
             if (practice is not null)
             {
                 bool Current() => context.Session.CanPublishPvpPractice(practice);
-                using var publication = context.Sender.QueuePublication(Current);
-                await context.Reply(CmdPacketType.MAKE_PVP_ROOM, PvpTrainingPackets.Created(), "pvp_arcade_created", Current);
-                await context.Notify(NotiPacketType.PVP_ROOM_INFO, Room(practice.Actor.Character.Id, false, 10), "pvp_arcade_room", Current);
+                await PublishEntryAsync(context, practice.Actor.Character, Room(practice.Actor.Character.Id, false, 10), "pvp_arcade", Current);
                 log.Write("pvp_arcade", new { Connection = context.Id, Instance = practice.Instance, Mode = arcadePlan.Mode.Index,
                     Town = standalone.Position.Town, Area = standalone.Position.Area });
                 return CommandResult.Handled;
@@ -122,8 +118,7 @@ internal sealed class PvpTrainingHandler(PvpArcadeCatalog arcade,PvpPracticeComb
         else
         {
             bool Current()=>context.Session.CanPublishPvpTraining(receipt);
-            await context.Reply(CmdPacketType.MAKE_PVP_ROOM,PvpTrainingPackets.Created(),"pvp_training_created",Current);
-            await context.Notify(NotiPacketType.PVP_ROOM_INFO,Room(receipt.Run,false),"pvp_training_room",Current);
+            await PublishEntryAsync(context, receipt.Run.Entry.Expected, Room(receipt.Run, false), "pvp_training", Current);
         }
         return CommandResult.Handled;
 
@@ -143,6 +138,30 @@ internal sealed class PvpTrainingHandler(PvpArcadeCatalog arcade,PvpPracticeComb
                     ? entry with {Rounds=plan.Allowed,RandomRounds=plan.RandomRounds} : null;
             });
         }
+    }
+
+    async Task PublishEntryAsync(GameConnectionContext context, Character character, PvpRoomSnapshot room, string action, Func<bool> guard)
+    {
+        using var publication = context.Sender.QueuePublication(guard);
+        await context.Reply(CmdPacketType.MAKE_PVP_ROOM, PvpTrainingPackets.Created(), $"{action}_created", guard);
+        await PublishIdentityAsync(context, character.Id, action, guard);
+        await context.Notify(NotiPacketType.PVP_ROOM_INFO, PvpTrainingPackets.Room(room), $"{action}_room", guard);
+        // 50036 酒馆 V2 [pvp practice start area] 左区 (497,170,140,50) 中心；只投影本人，不改回城点。
+        var spawn = character with { Position = character.Position with { X = 567, Y = 195, Direction = 0 } };
+        await context.Notify(NotiPacketType.USER_POSITION, TownPackets.Position(spawn, area: false), $"{action}_position", guard);
+    }
+
+    async Task PublishIdentityAsync(GameConnectionContext context, ushort characterId, string action, Func<bool> guard)
+    {
+        var identity = context.Session.PublicCharacter(characterId);
+        if (identity is null) return;
+        await context.Notify(NotiPacketType.USERINFO,
+            TownPackets.Actor(identity.SkillCharacter, identity.PvpGrade, identity.Channel, adventureName: identity.AdventureName,
+                premiumPcRoom: identity.PremiumPcRoom, returningAdventurerType: identity.ReturningAdventurerType, marriage: context.MarriageAppearance),
+            $"{action}_actor", guard);
+        await context.Notify(NotiPacketType.USERINFO,
+            TownPackets.Player(identity.SkillCharacter, stats.Compute(identity.SkillCharacter), identity.AdventureLevel, identity.Channel),
+            $"{action}_player", guard);
     }
 
     // 同一角色可能同时接取多条风云任务（例如多步训练链和2679并行）；按原活动任务顺序尝试，
@@ -209,14 +228,14 @@ internal sealed class PvpTrainingHandler(PvpArcadeCatalog arcade,PvpPracticeComb
         return Task.FromResult(CommandResult.Handled);
     }
 
-    internal static byte[] PracticeRoom(Character character) => Room(character.Id, false, 6);
+    internal static PvpRoomSnapshot PracticeRoom(Character character) => Room(character.Id, false, 6);
 
-    internal static byte[] Room(PvpTrainingRun run,bool removed) => Room(run.Entry.Expected.Id, removed, run.Entry.IsCombo ? (byte)6 : (byte)10);
+    internal static PvpRoomSnapshot Room(PvpTrainingRun run,bool removed) => Room(run.Entry.Expected.Id, removed, run.Entry.IsCombo ? (byte)6 : (byte)10);
 
-    static byte[] Room(ushort id, bool removed, byte mode)
+    static PvpRoomSnapshot Room(ushort id, bool removed, byte mode)
     {
         var seats=Enumerable.Range(0,8).Select(index=>new PvpRoomSeat(0,!removed && index==0 ? id : ushort.MaxValue)).ToImmutableArray();
-        // MapIndex为客户端地图选择序号而非50000等MAP ID，保留原请求0；原连招room mode=6，街机为10。
-        return PvpTrainingPackets.Room(new(id,0,0,removed ? (sbyte)-1 : (sbyte)0,0,mode,seats,0,0));
+        // MapIndex 为客户端地图选择序号而非 MAP ID；房间状态对齐手动房等待态，连招 mode=6，街机为 10。
+        return new(id,0,1,removed ? (sbyte)-1 : (sbyte)0,0,mode,seats,0,0);
     }
 }

@@ -113,7 +113,7 @@ internal static partial class PvpTrainingTcpTests
                 var plan = catalog.Resolve(0, 0, difficulty)!;
                 byte[] arcade = (byte[])create.Clone(); arcade[^2] = 3; arcade[^1] = checked((byte)(difficulty + 1));
                 peer.Send(50, arcade); peer.Expect(1,50,[1]);
-                That(peer.Expect(0,41).Body[13] == 10, "无风云任务也能创建资源绑定的道场实例");
+                That(ExpectTrainingRoom(peer)[13] == 10, "无风云任务也能创建资源绑定的道场实例");
                 before = f.Snapshot();
                 Report(1, plan.Allowed[0].First(), 1, true); peer.Send(881,[(byte)plan.Mode.Index]); peer.Barrier();
                 That(before == f.Snapshot(), "缺少加载序列的胜利和881信号不能领奖");
@@ -148,7 +148,7 @@ internal static partial class PvpTrainingTcpTests
             peer.Send(3,[1]); peer.Expect(1,3,[1]); peer.Closed();
 
             void Combo(int index) => peer.Send(411, Build(writer => writer.Write(index)));
-            void Enter() { peer.Send(50,create); peer.Expect(1,50,[1]); peer.Expect(0,41); }
+            void Enter() { peer.Send(50,create); peer.Expect(1,50,[1]); ExpectTrainingRoom(peer); }
         }
         using (var peer = Open(f, account, gamePort: port, channelNumber: 101))
         {

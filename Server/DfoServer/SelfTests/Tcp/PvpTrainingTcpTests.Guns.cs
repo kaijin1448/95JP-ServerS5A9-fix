@@ -50,7 +50,7 @@ internal static partial class PvpTrainingTcpTests
             gun.Expect(0, 1233); gun.Expect(0, 1234); gun.Expect(0, 23); gun.Expect(0, 24);
             byte[] gunCombo = [0, 2, 0, 0, 0, 0xD1, 0xB5, 0, 0, 0, 1, 0];
             gun.Send(50, gunCombo); gun.Expect(1, 50, [1]);
-            var room = gun.Expect(0, 41).Body;
+            var room = ExpectTrainingRoom(gun);
             That(room.Length == 43 && U16(room, 2) == gunId && room[13] == 6,
                 "枪剑士觉醒角色同时接取2672/2679时，连招训练仍按请求选中2672成功进入，不因多候选被拒");
             gun.Send(52, [0, 254]);

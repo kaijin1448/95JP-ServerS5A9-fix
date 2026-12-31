@@ -11,6 +11,22 @@ namespace DfoServer.Testing;
 
 internal static partial class PvpTrainingTcpTests
 {
+    static byte[] ExpectTrainingRoom(TcpPeer peer)
+    {
+        var actor = peer.Expect(0, 2).Body;
+        var player = peer.Expect(0, 2).Body;
+        That(actor[0] == 0 && U16(actor, 121) == peer.Id && player[0] == 1 && U16(player, 22) == peer.Id,
+            "练习入场先安装本人的 Actor、Player");
+        var room = peer.Expect(0, 41).Body;
+        That(room.Length == 43 && room[9] == 1 && room[10] == 0 && U16(room, 11) == 0 && room[13] is 6 or 10,
+            "单人练习等待房间：本人为房主，使用默认地图和训练模式");
+        var position = peer.Expect(0, 22).Body;
+        That(position.Length == 9 && U16(position) == peer.Id && U16(position, 2) == 567 &&
+            U16(position, 4) == 195 && position[6] == 0 && U16(position, 7) == 100,
+            "练习房信息后仅为本人投影酒馆左侧练习区中心，不切城镇区域");
+        return room;
+    }
+
     public static async Task RunAsync(ServerOptions source,string root,TcpTestResources resources)
     {
         SkillLearningTests.Run(resources.Archive, resources.Characters);
@@ -89,7 +105,7 @@ internal static partial class PvpTrainingTcpTests
             var invalidMode=request.ToArray();invalidMode[^1]=81;
             peer.Send(50,invalidMode);peer.Expect(1,50,[0,19,0]);peer.Barrier();
             That(before==f.Snapshot(),"教学配置index不能冒充原生难度字节，不创建备用实例或写任务进度");
-            peer.Send(50,request);peer.Expect(1,50,[1]);CheckRoom(peer.Expect(0,41).Body,false);
+            peer.Send(50,request);peer.Expect(1,50,[1]);CheckRoom(ExpectTrainingRoom(peer),false);
             peer.Send(28,[0,11,10,255,255,255,255,2]);peer.Barrier();
             That(before==f.Snapshot(),"街机战斗不开放连招练习换槽，不污染原训练实例或存档");
             peer.Send(50,request);peer.Expect(1,50,[0,19,0]);
@@ -117,10 +133,10 @@ internal static partial class PvpTrainingTcpTests
             peer.Send(52,[0,254]);peer.Expect(0,43,[(byte)id,(byte)(id>>8),10,1,0,0,255,255]);PvpArenaTcpTests.TownReturn(peer, position);peer.Barrier();
             That(before==f.Snapshot(),"训练退出清房间且不改原位置、角色资产及接取UUID");
             Round(peer,1,1202,2,true);peer.Barrier();
-            peer.Send(50,request);peer.Expect(1,50,[1]);CheckRoom(peer.Expect(0,41).Body,false);
+            peer.Send(50,request);peer.Expect(1,50,[1]);CheckRoom(ExpectTrainingRoom(peer),false);
             // 共享离队入口仍支持主线训练房间退出，不能误走城镇队伍或重复注册CMD13。
             peer.Send(13);peer.Expect(0,43,[(byte)id,(byte)(id>>8),10,1,0,0,255,255]);PvpArenaTcpTests.TownReturn(peer, position);peer.Barrier();
-            peer.Send(50,request);peer.Expect(1,50,[1]);CheckRoom(peer.Expect(0,41).Body,false);
+            peer.Send(50,request);peer.Expect(1,50,[1]);CheckRoom(ExpectTrainingRoom(peer),false);
             peer.Send(7);peer.Expect(1,7,[1]);peer.Expect(0,2);
             peer.Select(prepared:true);peer.Barrier();
             peer.Send(13);peer.Expect(1,13,[0,19,0]);
@@ -138,7 +154,7 @@ internal static partial class PvpTrainingTcpTests
             That(ordinarySkills==OrdinarySkills(),"小退重登后普通技能双树仍不受训练加点污染");
             byte[] combo=[0,2,0,0,0,0xD1,0xB5,0,0,0,1,0];
             peer.Send(33,[33,0,0x70,0x0A,0x20,0,0]);peer.Expect(1,33,[0,19,0]);
-            peer.Send(50,combo);peer.Expect(1,50,[1]);CheckRoom(peer.Expect(0,41).Body,false,6);
+            peer.Send(50,combo);peer.Expect(1,50,[1]);CheckRoom(ExpectTrainingRoom(peer),false,6);
             peer.Send(50,combo);peer.Expect(1,50,[0,19,0]);
             string trainingBeforeMove=f.Snapshot("SELECT condition_state,acceptance_id FROM character_active_main_quests WHERE character_id=$p0",id);
             peer.Send(28,[0,11,10,255,255,255,255,2]);peer.Expect(1,28,[1,0,11,10]);
@@ -188,7 +204,7 @@ internal static partial class PvpTrainingTcpTests
             peer.Send(33,[33,0,0x71,0x0A,0x40,0,0]);peer.Expect(1,33,[0,19,0]);peer.Barrier();
             That(f.Query("SELECT condition_state FROM character_active_main_quests WHERE quest_id=2673") is [[1L]],
                 "后继2673可真实接取，但不能复用上个任务或退出实例的胜利事实");
-            peer.Send(50,request);peer.Expect(1,50,[1]);CheckRoom(peer.Expect(0,41).Body,false);
+            peer.Send(50,request);peer.Expect(1,50,[1]);CheckRoom(ExpectTrainingRoom(peer),false);
             Round(peer,0,1201,1,false);Round(peer,1,1201,1,true);
             Round(peer,0,1202,2,false);Round(peer,1,1202,2,true);
             peer.Send(33,[33,0,0x71,0x0A,0x40,0,0]);peer.Expect(1,33,[0,19,0]);
@@ -207,11 +223,11 @@ internal static partial class PvpTrainingTcpTests
             That(before==f.Snapshot(),"无胜利实例的空1269不能给秘籍");
             peer.Send(29,[0,0,3]);
             That(peer.Expect(1,29).Body is [1,0,_,_,_,_,0,3],"已有方案无需升级也可真实提交末项训练加点事实");
-            peer.Send(50,combo);peer.Expect(1,50,[1]);CheckRoom(peer.Expect(0,41).Body,false,6);
+            peer.Send(50,combo);peer.Expect(1,50,[1]);CheckRoom(ExpectTrainingRoom(peer),false,6);
             peer.Send(33,[33,0,0x72,0x0A,0x20,0,0]);peer.Expect(1,33,[1,0x72,0x0A,0,0,4,0]);
             peer.Send(52,[0,254]);peer.Expect(0,43,[(byte)id,(byte)(id>>8),6,1,0,0,255,255]);PvpArenaTcpTests.TownReturn(peer, position);
             request[^1]=2;
-            peer.Send(50,request);peer.Expect(1,50,[1]);CheckRoom(peer.Expect(0,41).Body,false);
+            peer.Send(50,request);peer.Expect(1,50,[1]);CheckRoom(ExpectTrainingRoom(peer),false);
             before=f.Snapshot();peer.Send(1269,[]);peer.Barrier();That(before==f.Snapshot(),"末轮未胜利不能预领秘籍");
             for(byte round=1;round<=4;round++)
             {Round(peer,0,1204+round,round,false,4);Round(peer,1,1204+round,round,true,4);}
@@ -383,7 +399,7 @@ internal static partial class PvpTrainingTcpTests
                 OrdinaryLancer() == ordinaryLancer, "第二套训练方案只推进自动加点条件，不覆盖正式决斗或普通双树");
             // 实机原文：difficultyFlag=1进入教学80，两轮真实APC分别为65121、65122。
             peer.Send(50,[0,2,0,0,0,0xD1,0xB5,0,0,0,3,1]);peer.Expect(1,50,[1]);
-            CheckRoom(peer.Expect(0,41).Body,false,characterId:arenaLancerId);
+            CheckRoom(ExpectTrainingRoom(peer),false,characterId:arenaLancerId);
             peer.Send(1287,Convert.FromHexString("0061FE00000201000000000000000000000000"));
             peer.Send(1287,Convert.FromHexString("0161FE00000201000000000001000000000000"));
             peer.Send(33,[33,0,0x70,0x0A,0x40,0,0]);peer.Expect(1,33,[0,19,0]);
@@ -459,9 +475,9 @@ internal static partial class PvpTrainingTcpTests
         void CheckRoom(byte[] body,bool removed,byte mode=10,ushort? characterId=null)
         {
             ushort actor=characterId ?? id;
-            That(body.Length==43 && U16(body,0)==1 && U16(body,2)==actor && body[4]==0 && U32(body,5)==0 && body[9]==0 &&
+            That(body.Length==43 && U16(body,0)==1 && U16(body,2)==actor && body[4]==0 && U32(body,5)==0 && body[9]==1 &&
                 body[10]==(removed?255:0) && U16(body,11)==0 && body[13]==mode && body[38]==0 && U32(body,39)==0,
-                "NOTI41包含默认标题长度、固定八席、队长索引与地图序号");
+                "NOTI41包含默认标题长度、房间状态1、固定八席、队长索引与地图序号");
             for(int seat=0;seat<8;seat++) That(body[14+seat*3]==0 && U16(body,15+seat*3)==(!removed && seat==0?actor:ushort.MaxValue),
                 "仅当前角色占席；空席严格用客户端FFFF哨兵");
         }

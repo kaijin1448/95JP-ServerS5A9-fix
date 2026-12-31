@@ -309,7 +309,7 @@ internal static class PvpArenaSessionTests
         using var log = new ServerLog(root);
         var registry = new GameCommandRegistry();
         // 不加载 PVF；这些正式房间命令都不得访问训练资源。
-        var training = new PvpTrainingHandler(null!, null!, null!, log, null!, null!, null!, null!);
+        var training = new PvpTrainingHandler(null!, null!, null!, log, null!, null!, null!, null!, null!);
         new PvpArenaHandler(arena, training, log, new CharacterStatComputer(new CharacterCatalog(new()))).Register(registry);
         registry.Seal();
         var room = host.Room;

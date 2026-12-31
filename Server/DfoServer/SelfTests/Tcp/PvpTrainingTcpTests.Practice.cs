@@ -76,7 +76,7 @@ internal static partial class PvpTrainingTcpTests
                 {
                     byte[] arcade = (byte[])create.Clone(); arcade[^2] = 3; arcade[^1] = 1;
                     peer.Send(50, arcade); peer.Expect(1, 50, [1]);
-                    That(peer.Expect(0, 41).Body[13] == 10, "酒馆及侧厅也能建立无风云任务的独立道场");
+                    That(ExpectTrainingRoom(peer)[13] == 10, "酒馆及侧厅也能建立无风云任务的独立道场");
                     peer.Send(13); peer.Expect(0, 43, [(byte)id, (byte)(id >> 8), 10, 1, 0, 0, 255, 255]);
                     PvpArenaTcpTests.TownReturn(peer, target); peer.Barrier();
                     That(before == f.Snapshot(), "独立道场退出保留原地区、任务及资产，不借任务训练身份");
@@ -117,7 +117,7 @@ internal static partial class PvpTrainingTcpTests
             void Enter()
             {
                 peer.Send(50, create); peer.Expect(1, 50, [1]);
-                var body = peer.Expect(0, 41).Body;
+                var body = ExpectTrainingRoom(peer);
                 That(body.Length == 43 && U16(body) == 1 && U16(body, 2) == id && body[10] == 0 && body[13] == 6,
                     "普通练习使用独立mode6且队长是当前角色");
                 for (int seat = 0; seat < 8; seat++)
