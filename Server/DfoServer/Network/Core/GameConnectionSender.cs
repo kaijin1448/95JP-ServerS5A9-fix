@@ -188,6 +188,13 @@ internal sealed class GameConnectionSender : IAsyncDisposable
     internal Task<bool> SendBatchConfirmedAsync(IReadOnlyList<BatchFrame> frames, Func<bool> canAdmit, Func<bool> current) =>
         QueueBatch(frames, canAdmit, current, confirm: true) ?? Task.FromResult(false);
 
+    internal bool TryPostBatch(IReadOnlyList<BatchFrame> frames, Func<bool> current)
+    {
+        // 不等待网络写入；队列拒绝时已关闭该连接，不能中断其余参战者的发布。
+        try { return QueueBatch(frames, () => true, current, confirm: false) is null; }
+        catch (IOException) { return false; }
+    }
+
     Task<bool>? QueueBatch(IReadOnlyList<BatchFrame> frames, Func<bool> canAdmit, Func<bool> current, bool confirm)
     {
         ArgumentNullException.ThrowIfNull(frames);

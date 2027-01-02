@@ -27,7 +27,8 @@ internal sealed partial class CharacterHandler(CharacterCatalog characters, Town
     ImperialArenaProjection? imperialArena = null, RaidHandler? raids = null,
     PvpTotalTeamProjection? totalTeamProjection = null, PvpMissionProjection? pvpMissions = null,
     DfoServer.Game.Pvp.PvpMissionBook? missionBook = null, ItemCatalog? renameItems = null,
-    SelectionContentsProjection? selectionContents = null, Strongway2019Projection? strongway2019 = null, BattlePassProjection? battlePass = null) : IGameCommandModule
+    SelectionContentsProjection? selectionContents = null, Strongway2019Projection? strongway2019 = null, BattlePassProjection? battlePass = null,
+    PvpRecordProjection? pvpRecord = null) : IGameCommandModule
 {
     public void Register(GameCommandRegistry commands)
     {
@@ -242,6 +243,7 @@ internal sealed partial class CharacterHandler(CharacterCatalog characters, Town
             log.Write("pvp_total_team_initialize", new { Connection = context.Id, Team = totalTeam.Team.Id,
                 totalTeam.Team.Revision });
         }
+        if (pvpRecord is not null) await pvpRecord.InitializeAsync(context);
         projectedCharacter = projectedCharacter with { Character = context.Session.Selected! };
         if (tagEvildom is not null && !await tagEvildom.InitializeAsync(context, projectedCharacter)) return CommandResult.Handled;
         if (imperialArena is not null && !await imperialArena.InitializeAsync(context, projectedCharacter)) return CommandResult.Handled;

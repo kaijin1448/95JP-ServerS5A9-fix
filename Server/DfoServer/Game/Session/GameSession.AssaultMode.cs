@@ -47,7 +47,13 @@ internal sealed partial class GameSession
 
     // NOTI1536 b0/b1：当前角色当日计数；无角色时为0。
     public AssaultDailyCounts AssaultDailyCounts(DateTimeOffset localNow) => owner.Execute(() =>
-        Selected is { } character ? repository.LoadAssaultDaily(owner, character.Id, AssaultModeEntryPolicy.DayKey(localNow)) : default);
+    {
+        if (Selected is not { } character) return default(AssaultDailyCounts);
+        int day = AssaultModeEntryPolicy.DayKey(localNow);
+        var counts = repository.LoadAssaultDaily(owner, character.Id, day);
+        partyAssault = new(character.Id, SelectionEpoch, day, counts);
+        return counts;
+    });
 
 
     // 请求可以携带已接取的猎杀任务；任务资格和路线仍由正式入场校验，不影响1547的副本授权身份。
@@ -75,6 +81,7 @@ internal sealed partial class GameSession
             else issue = "grant-rejected:" + grant.Error;
         }
         var saved = repository.CommitAssaultClear(owner, character, assault.DayKey, assault.Hidden, plan);
+        partyAssault = new(character.Id, SelectionEpoch, assault.DayKey, saved.Counts);
         Selected = saved.Character;
         InventoryResult? inventory = plan is null ? null : new InventoryResult(true, 0, plan)
         {

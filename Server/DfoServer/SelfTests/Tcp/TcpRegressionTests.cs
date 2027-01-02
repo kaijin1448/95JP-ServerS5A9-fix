@@ -29,6 +29,7 @@ internal static class TcpRegressionTests
         }),
         ("revised-beast", RevisedBeastTcpTests.RunAsync),
         ("quickslot-equipment", QuickSlotEquipmentTcpTests.RunAsync),
+        ("quickslot-stack-swap", QuickSlotStackSwapTcpTests.RunAsync),
         ("common-exchange-vouchers", CommonExchangeVoucherTcpTests.CommonExchangeVouchersAsync),
         ("monster-mock-battle", MonsterMockBattleTcpTests.RunAsync),
         ("weekly-attendance", WeeklyAttendanceTcpTests.RunAsync),
@@ -409,7 +410,12 @@ internal static class TcpRegressionTests
             DungeonGrowthRepositoryTests.Run(resources.Towns, resources.Archive, resources.Characters);
             await FormalDungeonSessionTests.RunAsync(resources.Towns, resources.Archive, resources.Characters, resources.ItemResources);
         }),
-        ("grief-tower", FormalDungeonTcpTests.RunGriefAsync),
+        ("grief-tower", async (source, root, resources) =>
+        {
+            GriefTowerResourceTests.RunCore();
+            GriefTowerPersistenceTests.RunCore();
+            await FormalDungeonTcpTests.RunGriefAsync(source, root, resources);
+        }),
         ("durability", FormalDungeonTcpTests.RunDurabilityAsync),
         ("dungeon-training", FormalDungeonTcpTests.RunTrainingAsync),
         ("class-experience", FormalDungeonTcpTests.RunClassExperienceAsync),
@@ -423,6 +429,7 @@ internal static class TcpRegressionTests
         ("daybreak-entry", FormalDungeonTcpTests.RunDaybreakAsync),
         ("dungeon-despair", FormalDungeonTcpTests.RunDespairAsync),
         ("dungeon-dazzlement", FormalDungeonTcpTests.RunDazzlementAsync),
+        ("dazzlement-weekly-reward", DazzlementWeeklyRewardTcpTests.RunAsync),
         ("hero-tomb-entry", FormalDungeonTcpTests.RunHeroTombAsync),
         ("assault-result-menu", FormalDungeonTcpTests.RunAssaultResultMenuAsync),
         ("assault-hunt-quest", (_, _, resources) =>
@@ -577,6 +584,8 @@ internal static class TcpRegressionTests
         ("teleport-privilege", PrivilegeTeleportTcpTests.RunAsync),
         ("solo-party", SoloPartyTcpTests.RunAsync),
         ("pvp-training", PvpTrainingTcpTests.RunAsync),
+        ("pvp-free-combo", PvpTrainingTcpTests.FreeComboAsync),
+        ("pvp-quest-practice", PvpTrainingTcpTests.QuestPracticeAsync),
         ("steel-learning", SteelLearningTcpTests.RunAsync),
         ("pvp-arena", PvpArenaTcpTests.RunAsync),
         ("pvp-private-character", PvpPrivateCharacterTcpTests.RunAsync),
@@ -895,6 +904,8 @@ internal static class TcpRegressionTests
     // 自测已有的定向入口和全量普查按需运行，完整 TCP 只执行网络集成。
     static readonly HashSet<string> TargetedOnly = new(StringComparer.Ordinal)
     {
+        "dazzlement-weekly-reward",
+        "quickslot-stack-swap",
         "premium-contract-rules",
         "premium-login",
         "support-companions",
@@ -933,7 +944,7 @@ internal static class TcpRegressionTests
         "quest-play-only", "quest-auto-meet", "quest-npc-mapping", "quest-range-recovery", "quest-hidden", "quest-replay", "quest-initialization",
         "story-cinematic", "story-scenes", "story-quest-entry", "story-publication", "quest-core-rewards", "dungeon-settlement",
         "dungeon-drop-storage", "inventory-persistence", "resource-survey", "consumable-use-rules", "various-buff-rules", "dungeon-entry-cost", "dungeon-incount-retry",
-        "item-daily-expire", "battle-pass-skill-material"
+        "item-daily-expire", "battle-pass-skill-material", "pvp-quest-practice"
     };
     internal static IEnumerable<string> DefaultGroupNames => Groups.Select(group => group.Name).Where(name => !TargetedOnly.Contains(name));
     // 同一注册表供执行和机器可读清单使用；不是外部手填组表或覆盖证明。

@@ -86,6 +86,7 @@ internal static class PvpTotalTeamTcpTests
         using (var peer = Open(f, "total-tcp", gamePort: endpoints[101], channelNumber: 101))
         {
             peer.Select(prepared: true, pvpTotalTeam: TeamBody("编队甲", 1, 2, 0)); peer.Barrier();
+            That(U32(peer.PvpRecord, 43) == 900 && U32(peer.PvpRecord, 47) == 0, "已有编队未评分时使用初始队伍RP，城镇无扩展");
             string beforeRoom = f.Snapshot();
             peer.Send(50, [3, 0, 0, 0, 0, 0]); peer.Expect(1, 50, [1]); peer.Expect(0, 2);
             PvpArenaTcpTests.WaitingPlayer(peer, peer.Id);

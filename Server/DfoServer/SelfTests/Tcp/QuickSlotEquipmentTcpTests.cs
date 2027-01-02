@@ -60,8 +60,8 @@ internal static class QuickSlotEquipmentTcpTests
         using (var peer = Open(fixture))
         {
             peer.Select();
-            // 空快捷格在请求前面，与匹配客户端实际拖放顺序一致。
-            Move(peer, 3, 0, 9, 196386); Ack(peer, 3, 9);
+            // 空快捷格在请求前面，与匹配客户端实际拖放顺序一致；ACK19 回真实源→真实目标。
+            Move(peer, 3, 0, 9, 196386); Ack(peer, 9, 3);
             Published(peer, 3, 196386, 9); peer.Barrier();
             That(Read(3) == first.Core && Uid(3) == first.Uid && Read(9) is null,
                 "真实CMD19装入永久纹章，完整保存零Value、零耐久、UID及打造，无独立启用请求");
@@ -72,10 +72,10 @@ internal static class QuickSlotEquipmentTcpTests
             Published(peer, 3, 400360000, 11, 196386); peer.Barrier();
             That(Read(3) == third.Core && Uid(3) == third.Uid && Uid(11) == first.Uid,
                 "直接替换原子交换完整核心与UID");
-            Move(peer, 9, 0, 11, 196386); Ack(peer, 9, 11); peer.Barrier();
-            Move(peer, 11, 0, 10, 400360017); Ack(peer, 11, 10); peer.Barrier();
-            Move(peer, 10, 0, 9, 196386); Ack(peer, 10, 9); peer.Barrier();
-            Move(peer, 8, 0, 3, 400360000); Ack(peer, 8, 3);
+            Move(peer, 9, 0, 11, 196386); Ack(peer, 11, 9); peer.Barrier();
+            Move(peer, 11, 0, 10, 400360017); Ack(peer, 10, 11); peer.Barrier();
+            Move(peer, 10, 0, 9, 196386); Ack(peer, 9, 10); peer.Barrier();
+            Move(peer, 8, 0, 3, 400360000); Ack(peer, 3, 8);
             Published(peer, 8, 400360000, 3); peer.Barrier();
             string before = Assets();
             peer.Send(23, [0, 255, 255, 255, 255, 0, 0, 0]);

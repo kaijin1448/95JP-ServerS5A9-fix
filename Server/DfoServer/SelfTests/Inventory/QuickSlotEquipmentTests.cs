@@ -126,6 +126,7 @@ internal static class QuickSlotEquipmentTests
         VerifyCharging(items, limited, first, second, character);
         VerifyAutomaticRepair(items, limited, second, ordinary, character);
         VerifyFatigueEnergy(items, limited, first, second, character);
+        VerifyEmptyFirstAckOrder();
         Console.WriteLine($"PASS {Count - before} 快捷栏装备分类、能量初始化、装卸及经验来源断言");
 
         InventoryResult Move(Character role, short from, int id, short to, int target, bool town = true) =>
@@ -233,6 +234,101 @@ internal static class QuickSlotEquipmentTests
         That(QuickSlotEquipmentEnergy.Plan(role, new([item with { Uid = 10000 }]), source, 1) is null &&
             QuickSlotEquipmentEnergy.ChangedSlots(role.Inventory, spent.After).SequenceEqual([item.Position]),
             "疲劳规划不会扣同槽新实例，投影只包含本次实际降低的格子");
+    }
+
+    internal static void VerifyEmptyFirstAckOrder()
+    {
+        var gear = new ItemTemplate(101010912, ItemKind.Equipment, 12, 1, 35, 1, 10, 2, 20, "[trade]", ushort.MaxValue, 0, "gear");
+        var potion = new ItemTemplate(10309039, ItemKind.Consumable, 0, 1, 0, 999, 1, 1, 1, "[trade]", ushort.MaxValue, 0, "stackable", "[waste]");
+        var otherPotion = new ItemTemplate(1001, ItemKind.Consumable, 0, 1, 0, 999, 1, 1, 1, "[trade]", ushort.MaxValue, 0, "p2", "[waste]");
+        var items = new ItemCatalog(null!, new Dictionary<int, string>(), new Dictionary<int, string>(), 0);
+        items.PrefillTemplates(new Dictionary<int, ItemTemplate> { [gear.Id] = gear, [potion.Id] = potion, [otherPotion.Id] = otherPotion });
+
+        // P31 现场：6 号快捷格 Main(0,8) 放普通装备 101010912，净化的异形结晶在 Main(0,71) 共 47 个，背包中转格 I40 为空。
+        // 客户端替换快捷栏装备时连发两包 empty-first（First=目标槽 id=0、Second=源物品槽）：
+        // 包1把快捷栏装备挪到 I40（触发快捷栏装备全量兜底，客户端本地同步为 I40=装备、I8=空、I71=结晶），
+        // 包2把 I71 结晶放进已腾空的 I8。ACK19 与投影都必须让客户端收敛到服务端落库结果。
+        var weaponAt8 = new InventoryItem(372, Slot(8), InventoryRewardGrantService.Create(gear));
+        var crystalAt71 = new InventoryItem(906, Slot(71), InventoryRewardGrantService.Create(potion, 47));
+        var role = new Character(1, 0, "QuickStackSwap", 0, new(1, 0, 1, 1), null)
+        { Level = 95, Inventory = new([weaponAt8, crystalAt71]) };
+
+        var packet1 = new InventoryMoveRequest(Slot(40), 0, 0, Slot(8), gear.Id, 0, -1, 0, 0);
+        var moved1 = InventoryMoveService.Plan(role, packet1, items, 1000);
+        var after1 = moved1.Plan?.After ?? throw new InvalidOperationException("packet1 plan missing");
+        That(moved1.Accepted && after1.Find(Slot(8)) is null &&
+            after1.Find(Slot(40))?.Uid == 372,
+            "包1把快捷栏装备原子挪到背包中转空格 I40");
+
+        var packet2 = new InventoryMoveRequest(Slot(8), 0, 0, Slot(71), potion.Id, 0, -1, 0, 0);
+        var roleAfter1 = role with { Inventory = after1 };
+        var moved2 = InventoryMoveService.Plan(roleAfter1, packet2, items, 1000);
+        var after2 = moved2.Plan?.After ?? throw new InvalidOperationException("packet2 plan missing");
+        That(moved2.Accepted && after2.Find(Slot(71)) is null &&
+            after2.Find(Slot(8)) is { Uid: 906 } crystalAt8 && crystalAt8.Core.Count == 47,
+            "包2把消耗品从 I71 放进快捷栏空格 I8，服务端 I71 清空");
+
+        // ACK19 的两个槽位永远是「真实源槽 → 真实目标槽」，客户端按它从第一槽搬到第二槽。
+        Bytes(DfoServer.Network.Builders.Inventory.InventoryPackets.Move(packet1, moved1),
+            Convert.FromHexString("0100080001000000002800"), "包1 ACK19 回真实源 I8 → 真实目标 I40");
+        var ack2 = DfoServer.Network.Builders.Inventory.InventoryPackets.Move(packet2, moved2);
+        Bytes(ack2, Convert.FromHexString("010047002f000000000800"),
+            "包2 ACK19 回真实源 I71 → 真实目标 I8、数量 47，不能回成 I8→I71");
+
+        // 模拟客户端收到两包 ACK 与包1全量刷新后的本地模型：应用包2 ACK 后必须与权威快照一致。
+        var clientMain = new Dictionary<short, (long Uid, int ItemId, int Count)>
+        {
+            [40] = (372, gear.Id, 1),
+            [71] = (906, potion.Id, 47),
+        };
+        ApplyAckToClientMain(ack2, clientMain);
+        var authoritativeMain = after2.Items.Where(item => item.Position.List == InventoryListType.Main)
+            .ToDictionary(item => item.Position.Index, item => (item.Uid, item.Core.ItemId, item.Core.Count));
+        That(clientMain.Count == authoritativeMain.Count && clientMain.All(pair => authoritativeMain.TryGetValue(pair.Key, out var v) && v == pair.Value),
+            "客户端按 ACK19 本地搬移后与权威 Main 槽位完全一致，不再残留原格物品");
+
+        // 同一物理结果无论源在前还是目标空槽在前，ACK19 方向都一致。
+        var forwardMove = InventoryMoveService.Plan(roleAfter1, new InventoryMoveRequest(Slot(71), potion.Id, 0, Slot(8), 0, 0, -1, 0, 0), items, 1000);
+        Bytes(DfoServer.Network.Builders.Inventory.InventoryPackets.Move(packet2, moved2),
+            DfoServer.Network.Builders.Inventory.InventoryPackets.Move(
+                new InventoryMoveRequest(Slot(71), potion.Id, 0, Slot(8), 0, 0, -1, 0, 0), forwardMove),
+            "同容器移入快捷栏：empty-first 与 source-first 请求产出相同方向 ACK19");
+
+        // 普通页内消耗品整堆拖到空格（同 list empty-first）ACK 也回真实源→目标。
+        var bagPotion = new InventoryItem(50, Slot(72), InventoryRewardGrantService.Create(potion, 15));
+        var bagRole = role with { Inventory = new([bagPotion]) };
+        var bagReq = new InventoryMoveRequest(Slot(80), 0, 0, Slot(72), potion.Id, 0, -1, 0, 0);
+        var bagMoved = InventoryMoveService.Plan(bagRole, bagReq, items, 1000);
+        Bytes(DfoServer.Network.Builders.Inventory.InventoryPackets.Move(bagReq, bagMoved),
+            Convert.FromHexString("010048000f000000005000"), "背包页内 empty-first ACK19 回真实源 I72 → 目标 I80");
+
+        // 普通装备页内互换/移格 empty-first 同样回真实源→目标；跨 list 穿脱装备保持原请求端点顺序。
+        var bagGear = new InventoryItem(60, Slot(12), InventoryRewardGrantService.Create(gear));
+        var gearReq = new InventoryMoveRequest(Slot(20), 0, 0, Slot(12), gear.Id, 0, -1, 0, 0);
+        var gearMoved = InventoryMoveService.Plan(role with { Inventory = new([bagGear]) }, gearReq, items, 1000);
+        Bytes(DfoServer.Network.Builders.Inventory.InventoryPackets.Move(gearReq, gearMoved),
+            Convert.FromHexString("01000c0001000000001400"),
+            "装备页内 empty-first ACK19 回真实源 I12 → 目标 I20");
+
+        // 模拟客户端本地搬移辅助：严格按客户端 ACK19 语义从 A 槽取 count 个物品移到 B 槽（整堆）。
+        static void ApplyAckToClientMain(byte[] ack, Dictionary<short, (long Uid, int ItemId, int Count)> model)
+        {
+            if (ack[0] != 1) return;
+            short slotA = BitConverter.ToInt16(ack, 2);
+            int count = BitConverter.ToInt32(ack, 4);
+            short slotB = BitConverter.ToInt16(ack, 9);
+            if (!model.TryGetValue(slotA, out var item) || slotA == slotB) return;
+            if (model.TryGetValue(slotB, out var existing) && existing.ItemId == item.ItemId && item.Uid != existing.Uid)
+            {
+                model[slotB] = (existing.Uid, existing.ItemId, existing.Count + Math.Min(count, item.Count));
+                model.Remove(slotA);
+            }
+            else
+            {
+                model[slotB] = item with { Count = count };
+                model.Remove(slotA);
+            }
+        }
     }
 
     static InventorySlot Slot(short slot) => new(InventoryListType.Main, slot);

@@ -256,7 +256,12 @@ internal static partial class PartyDungeonTcpTests
         }
         That(reader.ReadByte() == 0, "没有附加跨服成员");
         var tail = reader.ReadBytes(8);
-        That(tail.Length == 8 && tail[1] == 0 && reader.ReadByte() == 0 && reader.BaseStream.Position == body.Length,
-            "队长尾部及空扩展完整消费，不遗留旧成员尾部");
+        That(tail.Length == 8 && tail[1] == 0, "队长尾部完整");
+        if (actors.Length == 1)
+            That(reader.ReadByte() == 0, "仅剩队长时不发队内扩展");
+        else
+            That(reader.ReadByte() == 3 && reader.ReadUInt32() == actors.Length &&
+                reader.ReadBytes(14 * actors.Length).Length == 14 * actors.Length, "重邀后按当前人数发送悬停扩展");
+        That(reader.BaseStream.Position == body.Length, "名册不遗留旧成员尾部");
     }
 }

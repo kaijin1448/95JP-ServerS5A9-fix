@@ -54,6 +54,7 @@ internal sealed partial class TcpPeer : IDisposable
     public byte[] StrongwayNpcDisplay { get; private set; } = [];
     public byte[] PvpTotalActors { get; private set; } = [];
     public byte[] PvpMissions { get; private set; } = [];
+    public byte[] PvpRecord { get; private set; } = [];
     internal int PvpMissionRewardBatches { get; set; }
     public byte[] SkillInfo { get; private set; } = [];
     public byte[][] SkillGuideInfo { get; private set; } = [];
@@ -1757,6 +1758,9 @@ internal sealed partial class TcpPeer : IDisposable
             TestCheck.That(actors[0] == 1 && U16(actors, 1) == Id && actors[3] == 3,
                 "选角回放总力编队后安装本人的三名完整演员，满足开始前客户端门槛");
         }
+        PvpRecord = Expect(0, 48).Body;
+        TestCheck.That(PvpRecord.Length == 51 && U32(PvpRecord, 22) == uint.MaxValue && U32(PvpRecord, 16) > 0,
+            "本人实体和总力初始化后收到城镇51字节决斗记录，旧等级为-1");
         TagEvildomInfo = (tagEvildom ?? []).Select(opcode => Expect(0, opcode)).ToArray();
         ReadWeeklyDungeon(onlineFriend);
         // 城镇跳跃 noti 0x06AB 固定在每周地下城/好友块之后；本人入城前，Join 先把同一场景的在场队友

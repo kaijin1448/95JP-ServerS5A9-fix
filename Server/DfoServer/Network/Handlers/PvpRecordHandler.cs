@@ -9,8 +9,18 @@ namespace DfoServer.Network.Handlers;
 
 internal sealed class PvpRecordHandler(PvpRecordQuery records, OnlineSessionDirectory online, ServerLog log) : IGameCommandModule
 {
-    public void Register(GameCommandRegistry commands) =>
+    public void Register(GameCommandRegistry commands)
+    {
+        commands.Register(CmdPacketType.INTEGRATE_MATCH_PVP_SCORE, FirstSeasonAsync, nameof(PvpRecordHandler));
         commands.Register(CmdPacketType.FAIR_PVP_SCORE, ScoreAsync, nameof(PvpRecordHandler));
+    }
+
+    static async Task<CommandResult> FirstSeasonAsync(GameConnectionContext context, Packet packet)
+    {
+        // 仅有target:u16，第一赛季没有可信来源，非法请求也走同一失败分支。
+        await context.Reply(CmdPacketType.INTEGRATE_MATCH_PVP_SCORE, [0], "pvp_first_season_unavailable");
+        return CommandResult.Handled;
+    }
 
     async Task<CommandResult> ScoreAsync(GameConnectionContext context, Packet packet)
     {

@@ -45,7 +45,9 @@ internal sealed partial class CharacterRepository
             before.State.CharacterCleared || before.State.CharacterDay<=0 || before.State.Layer!=clear.Floor.Layer ||
             clear.Floor.DungeonId!=prepared.Fact.DungeonId || clear.Floor.Layer is <1 or >100 ||
             prepared.Card is not null || prepared.Options is not null ||
-            currentProgress.State!=before.State || currentProgress.InstanceId!=before.InstanceId ||
+            currentProgress.State.CharacterDay!=before.State.CharacterDay ||
+            currentProgress.State.CharacterCleared!=before.State.CharacterCleared ||
+            currentProgress.State.Layer!=before.State.Layer || currentProgress.InstanceId!=before.InstanceId ||
             currentProgress.TaskAttempt!=before.TaskAttempt)
             throw new InvalidOperationException("悲叹通关挑战或楼层已变化");
         var delivery=clear.Delivery;

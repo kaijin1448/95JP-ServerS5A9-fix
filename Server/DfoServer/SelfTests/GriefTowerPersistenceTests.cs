@@ -46,10 +46,19 @@ internal static class GriefTowerPersistenceTests
                 "基础次数、角色挑战和尝试号共同落库，免费入场不扣票");
             Reject<InvalidOperationException>(()=>repository.CommitDungeonEntry(owner,before,300,first),"重复旧准入不能重复计次");
             var otherProgress = repository.ReadGriefTower(owner,other.Id);
-            That(otherProgress.State.AccountUsed==1 && otherProgress.State.CharacterDay==0,"同账号换角共享次数，不共享重试身份");
-            var exhausted = new GriefTowerAdmission(otherProgress,new(true,"forged-basic",20261023,1),5115);
-            Reject<InvalidDataException>(()=>repository.CommitDungeonEntry(owner,other,300,Charge(other,exhausted)),"存储边界拒绝已耗尽额度的规划");
-            var retry = new GriefTowerAdmission(entered,new(true,"test-retry",20261023,1,true),5115);
+            That(otherProgress.State.AccountUsed==1 && otherProgress.State.CharacterDay==0,"账号审计计数累加保留，角色B不继承角色A当日入场身份");
+            var otherBasic = new GriefTowerAdmission(otherProgress,new(true,"test-basic-second",20261023,1),5115);
+            var otherBefore = other;
+            other = repository.CommitDungeonEntry(owner,other,300,Charge(other,otherBasic)).Character;
+            var otherEntered = repository.ReadGriefTower(owner,other.Id);
+            That(otherEntered.State.CharacterDay==20261023 && !otherEntered.State.CharacterCleared &&
+                otherEntered.State.AccountUsed==2 &&
+                repository.ReadGriefTower(owner,role.Id).State.CharacterDay==20261023,
+                "角色A当日已入场后，角色B首次基础入场提交成功且只累加审计计数");
+            var roleRetry = repository.ReadGriefTower(owner,role.Id);
+            Reject<InvalidDataException>(()=>repository.CommitDungeonEntry(owner,role,300,Charge(role,
+                new(roleRetry,new(true,"forged-free-retry",20261023,1,false),5115))),"同角色当日二次入场不能伪造免邀请函基础准入");
+            var retry = new GriefTowerAdmission(roleRetry,new(true,"test-retry",20261023,1,true),5115);
             var item = role.Inventory.Items.Single();
             var inventory = new InventoryPlan(role.Inventory,role.Inventory with
                 { Items=[item with { Core=item.Core with { Value=1 } }] },"grief_retry");
@@ -57,11 +66,11 @@ internal static class GriefTowerPersistenceTests
             Execute("CREATE TRIGGER grief_late_failure BEFORE INSERT ON character_grief_tower_entries BEGIN SELECT RAISE(ABORT,'grief rollback'); END");
             Reject<SqliteException>(()=>repository.CommitDungeonEntry(owner,role,301,retryCharge),"悲叹入场末段失败");
             That(JsonSerializer.Serialize(repository.LoadCharacter(owner,role.Slot))==JsonSerializer.Serialize(role) &&
-                repository.ReadGriefTower(owner,role.Id)==entered,"账本失败完整回滚门票、角色revision及尝试号");
+                repository.ReadGriefTower(owner,role.Id)==roleRetry,"账本失败完整回滚门票、角色revision及尝试号");
             Execute("DROP TRIGGER grief_late_failure");
             role=repository.CommitDungeonEntry(owner,role,301,retryCharge).Character;
-            That(role.Inventory.Items.Single().Core.Count==1 && repository.ReadGriefTower(owner,role.Id).State.AccountUsed==1,
-                "同角色重试恰扣一张邀请函，不再扣账号基础次数");
+            That(role.Inventory.Items.Single().Core.Count==1 && repository.ReadGriefTower(owner,role.Id).State.AccountUsed==2,
+                "同角色重试恰扣一张邀请函，不再增加账号审计入场次数");
             repository=new(path);
             That(repository.ReadGriefTower(owner,role.Id).InstanceId==retryCharge.Identity.InstanceId &&
                 repository.LoadCharacter(owner,role.Slot).Inventory.Items.Single().Core.Count==1,"重开仓储恢复悲叹挑战与门票");

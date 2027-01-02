@@ -65,18 +65,18 @@ internal static class GriefTowerResourceTests
         foreach (var (level, limit) in new[] { (1,1),(2,2),(6,2),(7,3),(11,3),(12,4),(99,4) })
         {
             var allowed = Decide(fresh,level);
-            That(allowed is { Accepted: true, UsesInvitation: false, Day: 20261023 } && allowed.AccountLimit == limit,
-                "账号基本日额度按冒险团区间计算: " + level);
-            That(!Decide(fresh with { AccountDay = 20261023, AccountUsed = limit },level).Accepted,
-                "同账号换角色不恢复用尽额度: " + level);
+            That(allowed is { Accepted: true, UsesInvitation: false, Day: 20261023 },
+                "每角色基础日入场不受冒险团账号旧额度拦截: " + level);
+            That(Decide(fresh with { AccountDay = 20261023, AccountUsed = limit },level) is { Accepted: true, UsesInvitation: false },
+                "同账号首角色用尽基础次数后，第二角色仍有每日基础入场: " + level);
         }
         var failed = fresh with { AccountDay = 20261023, AccountUsed = 1, CharacterDay = 20261023 };
         That(Decide(failed) is { Accepted: true, UsesInvitation: true } && GriefTowerEntryDecision.InvitationItem == 10161065,
-            "同角色失败后使用悲叹邀请函重试，不再要求账号基本额度，不使用绝望邀请函");
+            "同角色失败后使用悲叹邀请函重试，不占用第二份角色基础额度，不使用绝望邀请函");
         That(Decide(failed with { CharacterCleared = true }).Reason == "grief-tower-already-cleared-today",
             "当天已通关不能用票重入");
-        That(Decide(failed with { CharacterDay = 0 }).Reason == "grief-tower-account-quota-exhausted",
-            "其它角色不能借用失败角色的付费重试资格");
+        That(Decide(failed with { CharacterDay = 0, CharacterCleared = false }) is { Accepted: true, UsesInvitation: false, Reason: "grief-tower-basic-entry" },
+            "首角色当日已入场或通关，同账号第二角色仍按角色每日1次基础入场");
         var yesterday = failed with { AccountDay = 20261022, CharacterDay = 20261022, CharacterCleared = true };
         That(!Decide(yesterday,at:now.AddTicks(-1)).Accepted && Decide(yesterday) is { Accepted: true, UsesInvitation: false },
             "06:00精确重置日额度和当日通关门禁，午夜不提前刷新");

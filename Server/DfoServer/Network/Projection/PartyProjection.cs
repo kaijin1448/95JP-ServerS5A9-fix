@@ -71,7 +71,7 @@ internal static class PartyProjection
         else if (notice.Party is { } party)
         {
             var channel = party.Members[0].Identity.Channel;
-            var members = party.Members.Select(m => (m.Slot, m.Actor.Character.Id)).ToArray();
+            byte[] Roster(bool membersOnly = false) => PartyPackets.Roster(party, channel.ServerIndex, checked((byte)channel.Number), membersOnly);
             // 队伍面板HP/MP共用一个百分比字节：按发送时刻逐成员取实时角色的真实虚弱值（10–100），不再固定100。
             var now = DateTimeOffset.UtcNow;
             byte Stamina(PartyMember member) => StaminaRecoveryService.Percent(member.CurrentCharacter.Inventory, now);
@@ -95,8 +95,8 @@ internal static class PartyProjection
                 }
                 context.Sender.PostPrepared(0, (ushort)NotiPacketType.USERINFO, 65520, PrepareActor,
                     "party_frame_actor", Guard, allowShorter: true);
-                context.Sender.Post(0, (ushort)NotiPacketType.PARTY_INFO, PartyPackets.Members(party.Id, channel.ServerIndex,
-                    checked((byte)channel.Number), members, party.Leader, party.Settings), "party_frame_members", () => actorPrepared && Guard());
+                context.Sender.Post(0, (ushort)NotiPacketType.PARTY_INFO, Roster(membersOnly: true),
+                    "party_frame_members", () => actorPrepared && Guard());
                 return;
             }
             if (notice.Kind == PartyNoticeKind.SceneChanged)
@@ -120,8 +120,7 @@ internal static class PartyProjection
                     notice.SceneRebind ? "party_scene_rebind_realtime" : "party_scene_realtime");
                 Post(NotiPacketType.USER_UDP_IP_PORT, Endpoints(),
                     notice.SceneRebind ? "party_scene_rebind_endpoints" : "party_scene_endpoints");
-                Post(NotiPacketType.PARTY_INFO, PartyPackets.Information(party.Id, channel.ServerIndex,
-                    checked((byte)channel.Number), members, party.Leader, false, party.Settings),
+                Post(NotiPacketType.PARTY_INFO, Roster(),
                     notice.SceneRebind ? "party_scene_rebind_info" : "party_scene_info");
                 Post(NotiPacketType.UDP_HOST, PartyPackets.Host(party.Leader),
                     notice.SceneRebind ? "party_scene_rebind_host" : "party_scene_host");
@@ -130,16 +129,14 @@ internal static class PartyProjection
             if (notice.Kind == PartyNoticeKind.LeaderChanged)
             {
                 Post(NotiPacketType.UDP_HOST, PartyPackets.Host(party.Leader), "party_host");
-                Post(NotiPacketType.PARTY_INFO, PartyPackets.Members(party.Id, channel.ServerIndex,
-                    checked((byte)channel.Number), members, party.Leader, party.Settings), "party_leader_info");
+                Post(NotiPacketType.PARTY_INFO, Roster(membersOnly: true), "party_leader_info");
                 Post(NotiPacketType.PARTY_MEMBER_REALTIME_INFO, Realtime(), "party_leader_realtime");
                 return;
             }
             if (notice.Kind == PartyNoticeKind.Updated && notice.Recipient.Actor.Session.PartyDungeon is not null)
             {
                 // 副本中离队只更新名册，不能重建幸存者Actor或用城镇100%覆盖战斗血蓝。
-                Post(NotiPacketType.PARTY_INFO, PartyPackets.Members(party.Id, channel.ServerIndex,
-                    checked((byte)channel.Number), members, party.Leader, party.Settings), "party_dungeon_members");
+                Post(NotiPacketType.PARTY_INFO, Roster(membersOnly: true), "party_dungeon_members");
                 Post(NotiPacketType.UDP_HOST, PartyPackets.Host(party.Leader), "party_dungeon_members_host");
                 return;
             }
@@ -175,9 +172,9 @@ internal static class PartyProjection
             // 原生WALKOUT先按旧槽查Actor；清名册后再通知会静默。两帧共用原接收者守卫。
             if (notice.Kind == PartyNoticeKind.Removed && notice.RemovalReason == PartyRemovalReason.Kicked)
                 Post(NotiPacketType.WALKOUT, PartyPackets.Kicked(notice.Recipient.Slot), "party_kicked");
-            Post(NotiPacketType.PARTY_INFO, PartyPackets.Information(party.Id, channel.ServerIndex, checked((byte)channel.Number),
-                party.Members.Select(m => (m.Slot, m.Actor.Character.Id)).ToArray(), party.Leader,
-                notice.Kind == PartyNoticeKind.Removed, party.Settings), "party_info");
+            Post(NotiPacketType.PARTY_INFO, notice.Kind == PartyNoticeKind.Removed
+                ? PartyPackets.Information(party.Id, channel.ServerIndex, checked((byte)channel.Number), [], party.Leader, true)
+                : Roster(), "party_info");
             if (notice.Kind == PartyNoticeKind.Updated && !context.PreySideSwitchMinimal)
             {
                 // 官方建队/入队/成员增减始终是「153 全员实时 → 11 全员端点 → 09 action0 全量 → 26 主机」各一次：

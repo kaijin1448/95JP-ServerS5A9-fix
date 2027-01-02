@@ -43,6 +43,16 @@ internal static class PartyPackets
     {
         w.Write((byte)0); w.Write(error); w.Write(mode);
     });
+    // 仅队内名册发布悬停数据；公开目录和离队删除仍走原格式。
+    public static byte[] Roster(PartySnapshot party, byte server, byte channel, bool membersOnly = false) => SocialPackets.Build(w =>
+    {
+        var ordered = party.Members.OrderBy(m => m.Slot).ToArray();
+        w.Write((ushort)1); w.Write((ushort)9999);
+        InformationBlock(w, party.Id, server, channel,
+            ordered.Select(m => (m.Slot, m.Actor.Character.Id)).ToArray(), party.Leader,
+            membersOnly ? (byte)2 : (byte)0, party.Settings, ordered);
+    });
+
     public static byte[] Information(ushort id, byte server, byte channel, (byte Slot, ushort Actor)[] members, byte leader, bool removed,
         PartySettings? settings = null) => SocialPackets.Build(w =>
     {
@@ -69,7 +79,7 @@ internal static class PartyPackets
     });
 
     static void InformationBlock(BinaryWriter w, ushort id, byte server, byte channel,
-        (byte Slot, ushort Actor)[] members, byte leader, byte action, PartySettings? settings)
+        (byte Slot, ushort Actor)[] members, byte leader, byte action, PartySettings? settings, PartyMember[]? team = null)
     {
         w.Write(id); w.Write(server); w.Write(channel);
         w.Write((byte)0); w.Write(action); w.Write((byte)0);
@@ -96,6 +106,17 @@ internal static class PartyPackets
         w.Write((byte)0); w.Write(leader); w.Write(new byte[5]);
         // 023BB427/43F用末u8覆盖模型+82；芮兹0399E450读取对应类型，完整名册和成员增量都必须保留它。
         w.Write(info.Kind);
-        w.Write((byte)0); // 023BB8A9扩展类型；0不带后续数据。
+        if (team is not { Length: > 1 }) { w.Write((byte)0); return; }
+        // 023BBA3F..023BBC1E：类型3，u32 行数，逐个非空槽读 4+2+2+2+4 字节。
+        w.Write((byte)3); w.Write(team.Length);
+        foreach (var member in team)
+        {
+            var display = member.Tooltip();
+            w.Write(display.DaybreakUsed);
+            w.Write(display.Used); w.Write(display.Maximum);
+            w.Write(display.BirthSeeds); // DSTR 25145，超过 9999 的文案由客户端处理。
+            w.Write(display.Clears); w.Write(display.Hidden);
+            w.Write((ushort)0); // 1536 后两项保留。
+        }
     }
 }

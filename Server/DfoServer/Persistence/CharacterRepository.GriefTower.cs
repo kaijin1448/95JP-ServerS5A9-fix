@@ -37,10 +37,15 @@ internal sealed partial class CharacterRepository
         Character expected, DungeonEntryCharge charge, long revision)
     {
         if (charge.Grief is not { } admission) return;
-        if (charge.Fatigue != 0 || admission.Before != ReadGriefTower(db, tx, owner.Account, expected.Id) ||
+        var current = ReadGriefTower(db, tx, owner.Account, expected.Id);
+        // 乐观并发只核对本角色挑战状态、冒险团等级与尝试号；账号审计计数在事务内取当前值累加，不受他角入场影响。
+        if (charge.Fatigue != 0 || !SameCharacterProgress(admission.Before, current) ||
             admission.DungeonId <= 0 || admission.Before.State.Layer is < 1 or > 100)
             throw new InvalidOperationException("悲叹准入的次数、楼层或冒险团状态已变化");
-        var after = admission.After;
+        var planned = admission.After;
+        int currentAuditUsed = admission.Decision.Day >= current.State.AccountDay && admission.Decision.Day == current.State.AccountDay
+            ? current.State.AccountUsed : 0;
+        var after = planned with { AccountUsed = checked(currentAuditUsed + (admission.Decision.UsesInvitation ? 0 : 1)) };
         if (admission.Decision.UsesInvitation != (charge.Items is not null))
             throw new InvalidDataException("悲叹重试门票规划缺失或基础入场重复收费");
         if (charge.Items is { } items)
@@ -76,5 +81,13 @@ internal sealed partial class CharacterRepository
             VALUES($id,$account,$instance,$attempt,$day,$layer,$dungeon,$ticket,$used,$limit,$revision);
             """;
         command.ExecuteNonQuery();
+
+        static bool SameCharacterProgress(GriefTowerProgress left, GriefTowerProgress right) =>
+            left.State.CharacterDay == right.State.CharacterDay &&
+            left.State.CharacterCleared == right.State.CharacterCleared &&
+            left.State.Layer == right.State.Layer &&
+            left.AdventureLevel == right.AdventureLevel &&
+            left.InstanceId == right.InstanceId &&
+            left.TaskAttempt == right.TaskAttempt;
     }
 }

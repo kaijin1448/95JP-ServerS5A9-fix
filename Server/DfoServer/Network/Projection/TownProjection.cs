@@ -414,6 +414,11 @@ internal sealed partial class TownProjection(TownCatalog towns, CharacterStatCom
             await collectBoxes.InitializeAsync(context);
         // #233 实验：下发今日强袭模式索引，避免客户端以默认0xFF判定“今天无法入场”。
         await context.Notify(NotiPacketType.ASSAULT_MODE_DAILY_INFO, AssaultModePackets.Today(timer, context.Session.AssaultDailyCounts(timer.GetLocalNow())), "assault_mode_daily_info");
+        // 组队悬停用本机 1545 的额度减去名册内各成员的已用次数，不能等首次打开选图才初始化。
+        if (context.Session.DaybreakEnterCount() is { } daybreak)
+            await context.Notify(NotiPacketType.CRACK_OF_DAYBREAK_INFO,
+                RiftDailyPackets.Daybreak(RiftDailyPackets.DaybreakLimit, (uint)(RiftDailyPackets.DaybreakLimit - daybreak.Daily)),
+                "party_daybreak_initialize");
         // DungeonIncountInfo 表内全部限次副本：入城时按已持久的日/周使用量逐个下发 NOTI 550（日剩余→+0x6C68，周剩余→+0x6C7C）。
         foreach (var count in context.Session.EnterCounts())
             await context.Notify(NotiPacketType.DUNGEON_ENTER_COUNT_INFO, DungeonEnterCountPackets.Info(count.Dungeon, count.Daily, count.Weekly),

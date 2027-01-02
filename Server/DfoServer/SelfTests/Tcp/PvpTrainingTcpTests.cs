@@ -33,6 +33,7 @@ internal static partial class PvpTrainingTcpTests
         await DailyAsync(source, root, resources);
         await PracticeAsync(source, root, resources);
         await GunBladerAsync(source, root, resources);
+        await FreeComboAsync(source, root, resources);
         await using var f=new TcpTestFixture(source,Path.Combine(root,"pvp-training"),resources:resources);
         const string account="training-tcp";
         var repo=new CharacterRepository(f.Database,resources.Quests);
@@ -139,6 +140,7 @@ internal static partial class PvpTrainingTcpTests
             peer.Send(50,request);peer.Expect(1,50,[1]);CheckRoom(ExpectTrainingRoom(peer),false);
             peer.Send(7);peer.Expect(1,7,[1]);peer.Expect(0,2);
             peer.Select(prepared:true);peer.Barrier();
+            That(peer.PvpRecord.SequenceEqual(PvpRecordTcpChecks.Empty), "街机训练后重选，个人匹配场次与战绩仍为空");
             peer.Send(13);peer.Expect(1,13,[0,19,0]);
             Round(peer,1,1202,2,true);peer.Barrier();
             That(f.Query("SELECT condition_state FROM character_active_main_quests WHERE character_id=$p0 AND quest_id=2672",id) is [[512L]],

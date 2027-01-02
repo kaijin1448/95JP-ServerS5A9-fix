@@ -33,6 +33,14 @@ internal static class PvpPracticeComboCatalogTests
         That(catalog.Combos.Keys.Select(key=>key.Job).Distinct().Order().SequenceEqual(Enumerable.Range(0,16).Select(i=>(byte)i)),
             "本版16职业连招原声明全部解析，不丢黑暗武士或缔造者");
         That(catalog.Resolve(16,0).IsEmpty && catalog.Resolve(0,6).IsEmpty,"未知职业转职不借其它索引候选");
+        foreach(var (key,rows) in catalog.Combos)
+        {
+            That(rows.Length>=12,$"连招目录({key.Job},{key.Grow})至少要有客户端索引0..11所需12组");
+            var ids=rows.Select(row=>row.Id).Order().ToArray();
+            That(ids.Select((id,index)=>id-index).Distinct().Count()==1,$"连招目录({key.Job},{key.Grow})编号应连续无缺口");
+            foreach(var row in rows)
+                That(pvf.Contains("etc/pvppracticecombo/"+row.Replay),$"连招{row.Id}引用的回放{row.Replay}必须存在于PVF");
+        }
         Console.WriteLine($"PASS {Count-before} 真实PVF连招目录断言，{catalog.Combos.Values.Sum(rows=>rows.Length)}组原连招");
     }
     static readonly string[] Strings=["[combo]","连招","[replay]","Replay/Combo1.rep","[tip]","","[difficulty]","[/combo]"];

@@ -65,8 +65,7 @@ internal static class PartyFramePublicationTests
                 identity.Channel, adventureName: identity.AdventureName, premiumPcRoom: identity.PremiumPcRoom)),
                 "出队使用最新完整Actor，变长装备数组不回滚为选择边框时的旧装备");
             var party = notice.Party!;
-            TestCheck.Bytes(stream.Frames[2], GameFrame.Build(0, 9, 2, PartyPackets.Members(party.Id, 0, 0,
-                party.Members.Select(m => (m.Slot, m.Actor.Character.Id)).ToArray(), party.Leader, party.Settings)),
+            TestCheck.Bytes(stream.Frames[2], GameFrame.Build(0, 9, 2, PartyPackets.Roster(party, 0, 0, membersOnly: true)),
                 "边框重绘名册保持同队原槽位和队长");
             var obsolete = parties.FrameChanged(source, source.PublicCharacter(source.Selected!.Id)!)
                 .Single(n => ReferenceEquals(n.Recipient.Actor.Session, target));

@@ -13,24 +13,28 @@ namespace DfoServer.Testing;
 
 internal static class SelectionContentsTcpTests
 {
-    internal static void ExpectTowers(TcpPeer peer, TcpTestFixture fixture, TcpTestResources resources, string account)
+    internal static void ExpectTowers(TcpPeer peer, TcpTestFixture fixture, TcpTestResources resources, string account,
+        ushort? hoveredCharacterId = null)
     {
         // 95级提示只遍历721安装的五槽；必须在1298/704前初始化，不能依赖先进入城镇。
         var config = fixture.Query("SELECT slots FROM account_adventure_weekly_config WHERE account=$p0", account);
         peer.Expect(0, 721, config.Length == 0 ? [0, 1, 3, 4, 6] : (byte[])config[0][0]);
         var dungeons = SelfTestCatalogs.Dungeons(resources.Archive);
         var despair = dungeons.Despair;
-        var grief = dungeons.GriefTower;
         int level = Convert.ToInt32(fixture.Query("SELECT level FROM account_adventures WHERE account=$p0", account).Single()[0]);
         int despairMax = despair.AccountMaximum + despair.AdventureCounts
             .Where(row => level >= row.MinimumLevel && level <= row.MaximumLevel).Sum(row => row.AdditionalCount);
-        int griefMax = grief.DeclaredAccountMaximum + grief.DeclaredAdventureBands
-            .Where(row => level >= row.MinimumLevel && level <= row.MaximumLevel).Sum(row => row.AdditionalCount);
         int used = Convert.ToInt32(fixture.Query("SELECT COUNT(DISTINCT character_id) FROM dungeon_special_entry_receipts WHERE account=$p0 AND service_day=$p1 AND kind=3",
             account, ShopPurchaseCount.Today(fixture.UtcNow)).Single()[0]);
-        var griefRows = fixture.Query("SELECT used FROM account_grief_tower WHERE account=$p0 AND game_day=$p1", account, QuestCycle.Day(fixture.UtcNow));
-        int griefUsed = griefRows.Length == 0 ? 0 : Convert.ToInt32(griefRows[0][0]);
-        peer.Expect(0, 1298, [(byte)Math.Max(0, despairMax-used), (byte)despairMax, (byte)Math.Max(0, griefMax-griefUsed), (byte)griefMax]);
+        // 悲叹1298按当前悬停角色的每日基础1次口径（未指定悬停角色时显示基础满额1/1）。
+        int gameDay = QuestCycle.Day(fixture.UtcNow);
+        byte griefRemaining = 1;
+        if (hoveredCharacterId is { } hoveredId)
+        {
+            var griefRows = fixture.Query("SELECT game_day FROM character_grief_tower WHERE character_id=$p0 AND account=$p1", hoveredId, account);
+            if (griefRows.Length > 0 && Convert.ToInt32(griefRows[0][0]) == gameDay) griefRemaining = 0;
+        }
+        peer.Expect(0, 1298, [(byte)Math.Max(0, despairMax-used), (byte)despairMax, griefRemaining, 1]);
     }
 
     public static async Task RunAsync(ServerOptions source, string root, TcpTestResources resources)
@@ -62,33 +66,35 @@ internal static class SelectionContentsTcpTests
         {
             peer.Send(645); peer.Expect(1, 645, [1,0]); peer.Expect(0,1375); peer.Expect(0,1343);
             ExpectTowers(peer, fixture, resources, "selcounts");
-            peer.Send(704, [0]); ExpectTowers(peer, fixture, resources, "selcounts");
+            peer.Send(704, [0]); ExpectTowers(peer, fixture, resources, "selcounts", first);
             var body = peer.Expect(1,704).Body;
             That(body.Length == 44 && body[0] == 1 && body[1] == 0 && body[2] == 0 && U32(body,3) == 1 &&
                 U32(body,7) == 12 && U32(body,19) == SelfTestCatalogs.Dungeons(resources.Archive).GriefTower.DeclaredEnterableCount && U32(body,23) == 8,
-                "704完整44字节；失败重试不重复占角色基础额度，塔楼层取当前进度减一供原生加一");
+                "704完整44字节；当日已入场角色悲叹已用额度按enterable count扣除使客户端显示0，楼层取当前进度减一");
             That(body.AsSpan(36,4).SequenceEqual(new byte[] {7,1,0,1}) && body[42]==1 && body[43]==2,
                 "原生尾部字段依次为泰波尔斯、普通超时空、眩惑、希望、魔界大战、公会的实际次数，日耗尽仍保留周剩余");
             fixture.Sql("INSERT INTO account_adventure_weekly_config(account,slots) VALUES('selcounts',$p0)", new byte[] { 8, 0, 1, 3, 4 });
-            peer.Send(704,[1]); ExpectTowers(peer, fixture, resources, "selcounts"); body = peer.Expect(1,704).Body;
-            That(body[1] == 1 && U32(body,3) == 0 && U32(body,7) == 0 && U32(body,19) == 0 && U32(body,23) == 0,
-                "名册索引1查询真实slot7角色，未挑战角色不继承上一行次数或楼层");
+            peer.Send(704,[1]); ExpectTowers(peer, fixture, resources, "selcounts", last); body = peer.Expect(1,704).Body;
+            That(body[1] == 1 && U32(body,3) == 0 && U32(body,7) == 0 &&
+                U32(body,19) == (uint)(SelfTestCatalogs.Dungeons(resources.Archive).GriefTower.DeclaredEnterableCount - 1) && U32(body,23) == 0,
+                "名册索引1查询真实slot7角色，未挑战角色不继承上一行次数，客户端2-1显示剩1次");
             peer.Send(704,[7]); peer.Expect(1,704,[0]);
             peer.Send(295,Build(w => { w.Write(0u); w.Write(1u); })); peer.Expect(1,295,[1]);
-            peer.Send(704,[0]); ExpectTowers(peer,fixture,resources,"selcounts"); body=peer.Expect(1,704).Body;
+            peer.Send(704,[0]); ExpectTowers(peer,fixture,resources,"selcounts",last); body=peer.Expect(1,704).Body;
             That(U32(body,3)==0,"重排后的704采用新发布行序，不能复用旧索引缓存");
-            peer.Send(704,[1]); ExpectTowers(peer,fixture,resources,"selcounts"); body=peer.Expect(1,704).Body;
+            peer.Send(704,[1]); ExpectTowers(peer,fixture,resources,"selcounts",first); body=peer.Expect(1,704).Body;
             That(U32(body,3)==1,"重排后原挑战角色移动到新索引1");
             before = fixture.Snapshot("SELECT revision FROM characters WHERE account='selcounts' ORDER BY id");
             clock.Now = clock.Now.AddMinutes(2);
-            peer.Send(704,[1]); ExpectTowers(peer,fixture,resources,"selcounts"); body=peer.Expect(1,704).Body;
-            That(U32(body,3)==0 && U32(body,19)==0 && U32(body,7)==12 && U32(body,23)==8,
-                "06:00跨日只读重置基础次数与账号额度，持久楼层保留");
+            peer.Send(704,[1]); ExpectTowers(peer,fixture,resources,"selcounts",first); body=peer.Expect(1,704).Body;
+            That(U32(body,3)==0 && U32(body,19)==(uint)(SelfTestCatalogs.Dungeons(resources.Archive).GriefTower.DeclaredEnterableCount - 1) &&
+                U32(body,7)==12 && U32(body,23)==8,
+                "06:00跨日只读重置角色基础次数，客户端重显1次，持久楼层保留");
             That(before==fixture.Snapshot("SELECT revision FROM characters WHERE account='selcounts' ORDER BY id"),
                 "悬停查询和跨日投影不保存角色或推进revision");
             peer.Select(); peer.Send(704,[0]); peer.Expect(1,704,[0]);
-            peer.Send(7); peer.ExpectTownJump(false); peer.Expect(1,7,[1]); peer.Expect(0,2);
-            peer.Send(704,[0]); ExpectTowers(peer,fixture,resources,"selcounts"); peer.Expect(1,704);
+            peer.Send(7); peer.Expect(1,7,[1]); peer.Expect(0,2);
+            peer.Send(704,[0]); ExpectTowers(peer,fixture,resources,"selcounts",first); peer.Expect(1,704);
             peer.Send(692, Name("CountProbe")); peer.Expect(1,692,[1]);
         }
         using (var peer = Open(fixture,"selother"))
@@ -99,9 +105,9 @@ internal static class SelectionContentsTcpTests
         using (var peer = Open(fixture,"selcounts"))
         {
             // 新连接直接悬停，尚未发送645、选角或任何入城初始化。
-            peer.Send(704,[0]); ExpectTowers(peer,fixture,resources,"selcounts"); peer.Expect(1,704);
+            peer.Send(704,[0]); ExpectTowers(peer,fixture,resources,"selcounts",first); peer.Expect(1,704);
             fixture.Sql("UPDATE account_adventure_weekly_config SET slots=$p0 WHERE account='selcounts'", new byte[] { 255, 255, 255, 255, 255 });
-            peer.Send(704,[0]); ExpectTowers(peer,fixture,resources,"selcounts"); peer.Expect(1,704);
+            peer.Send(704,[0]); ExpectTowers(peer,fixture,resources,"selcounts",first); peer.Expect(1,704);
             That((byte[])fixture.Query("SELECT slots FROM account_adventure_weekly_config WHERE account='selcounts'").Single()[0] is [255,255,255,255,255],
                 "选角回显保留账号显式清空的排列，不替换成默认值或写回配置");
         }
@@ -123,10 +129,11 @@ internal static class SelectionContentsTcpTests
         clock.Now=clock.Now.AddDays(1);
         That(!session.CanPublishSelectionContents(captured),"发送前跨日拒绝排队中的旧额度");
         var state=repository.ReadSelectionContents(lease,null,clock.Now) with {AdventureLevel=35};
-        var towers=rules.Towers(state);
+        var towers=rules.Towers(state,QuestCycle.Day(clock.Now));
         That(towers.DespairMaximum==dungeons.Despair.AccountMaximum+dungeons.Despair.AdventureCounts
             .Where(row=>35>=row.MinimumLevel&&35<=row.MaximumLevel).Sum(row=>row.AdditionalCount),
             "账号塔上限按实际冒险团区间加成");
+        That(towers.GriefMaximum == 1 && towers.GriefRemaining == 1, "1298悲叹按角色每日基础1次显示，不暴露账号旧额度");
         var tay=incounts.Find(291100320)!;
         var period=DungeonIncountPolicy.Period(clock.Now,incounts.WeeklyResetDay(tay.CountKey));
         state=state with {Incounts=[new(tay.CountKey,period,new(tay.Limit,1,0,2),period)]};

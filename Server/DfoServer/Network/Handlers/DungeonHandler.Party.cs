@@ -99,8 +99,8 @@ internal sealed partial class DungeonHandler
         // 进房等路径可能已清空队伍槽；名册绑定后再恢复端点和实时信息，选图则沿用原成员对象。
         var channel = members[0].Identity.Channel;
         await context.Notify(NotiPacketType.PARTY_INFO,
-            PartyPackets.Information(party.Id, channel.ServerIndex, checked((byte)channel.Number),
-                members.Select(m => (m.Slot, m.Actor.Character.Id)).ToArray(), party.Leader, false, party.Settings), "party_dungeon_roster", guard);
+            PartyPackets.Roster(party with { Members = members }, channel.ServerIndex, checked((byte)channel.Number)),
+            "party_dungeon_roster", guard);
         await context.Notify(NotiPacketType.USER_UDP_IP_PORT, endpoints, "party_dungeon_endpoints", guard);
         await context.Notify(NotiPacketType.PARTY_MEMBER_REALTIME_INFO,
             PartyPackets.Realtime(members.Select(m => (m.Actor.Character.Id, m.Slot, Stamina(m))).ToArray()), "party_dungeon_realtime", guard);

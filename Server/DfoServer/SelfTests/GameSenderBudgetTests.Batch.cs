@@ -111,6 +111,9 @@ internal static partial class GameSenderBudgetTests
         TestCheck.That(!await sender.SendBatchConfirmedAsync([BatchFrame(1)], () => false, () => true) && sender.PendingBytes == before,
             "严格准入失效零帧零预算，确认false");
         bool scope = true;
+        TestCheck.That(!sender.TryPostBatch([BatchFrame(1), BatchFrame(2)], () => false) && sender.PendingBytes == before,
+            "过期结算不能确认入队");
+        TestCheck.That(sender.TryPostBatch([BatchFrame(1), BatchFrame(2)], () => scope), "双帧结算不等待网络写入");
         Task<bool> stale = sender.SendBatchConfirmedAsync([BatchFrame(2)], () => true, () => scope);
         int callback = 0;
         Task ordinary = sender.Send(0, 1, [9], "ordinary_skip", () => false);
@@ -138,6 +141,7 @@ internal static partial class GameSenderBudgetTests
         using var stream = new BatchOutput();
         await using var sender = new GameConnectionSender(owner, stream, stop, 0, (_, _, _, _, _) => { });
         stop.Cancel();
+        TestCheck.That(!sender.TryPostBatch([BatchFrame(1), BatchFrame(2)], () => true), "已取消连接不能确认结算批次");
         await BatchThrowsAsync<IOException>(() => sender.SendBatchConfirmedAsync([BatchFrame(1)], () => true, () => true));
         await BatchThrowsAsync<IOException>(() => sender.SendBatch([BatchFrame(2)], () => true, () => true));
         using (sender.QueuePublication(() => true))

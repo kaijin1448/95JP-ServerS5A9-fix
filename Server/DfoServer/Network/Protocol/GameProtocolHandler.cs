@@ -67,7 +67,7 @@ internal sealed class GameProtocolHandler(ServerOptions options, LoginHandler lo
     DfoServer.GameWorld.Items.CollectBoxCatalog? accountSupportBoxes = null,
     DfoServer.Game.Guild.GuildEconomyService? accountSupportGuildEconomy = null,
     DfoServer.Game.Guild.GuildNpcService? accountSupportGuildNpcs = null,
-    DfoServer.Network.Relay.PartyRelayService? partyRelay = null) : IConnectionProtocol
+    DfoServer.Network.Relay.PartyRelayService? partyRelay = null, PvpRecordProjection? pvpRecord = null) : IConnectionProtocol
 {
     DfoServer.Game.Dungeons.HostedDungeonEligibilityCoordinator? hostedDungeonEligibility;
 
@@ -264,7 +264,8 @@ internal sealed class GameProtocolHandler(ServerOptions options, LoginHandler lo
         {
             if (arena?.CanPublishResultDelivery(delivery) == true && missionBook is not null)
                 if (pvpMissions?.QueueRewards(context, session.RefreshPvpMissions(missionBook)) == false) return false;
-            bool queued = arena is not null && PvpArenaResultProjection.TryQueue(context, arena, delivery, pvpMissions);
+            bool queued = arena is not null && pvpRecord is not null &&
+                PvpArenaResultProjection.TryQueue(context, arena, delivery, pvpRecord, pvpMissions);
             log.Write("pvp_arena_result_queued", new { Connection = context.Id, Match = delivery.Match.Id,
                 Character = delivery.Receipt.CharacterId, Queued = queued, Rule = delivery.Receipt.RuleVersion });
             return queued;

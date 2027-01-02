@@ -3,6 +3,7 @@ using DfoServer.Game.Accounts;
 using DfoServer.Game.Caching;
 using DfoServer.Game.Characters;
 using DfoServer.Game.Dungeons;
+using DfoServer.Game.Inventory.Models;
 using DfoServer.Game.Inventory.Services;
 using DfoServer.Game.Raids;
 using DfoServer.Game.Session;
@@ -17,6 +18,19 @@ internal sealed record PartyMember(SocialActor Actor, PublicCharacterSnapshot Id
     // 队伍面板百分比按发送时刻取实时角色；换角或接管过渡窗口回退到入队快照，避免串用其他角色的虚弱值。
     internal Character CurrentCharacter => Actor.Session.Selected is { } current && current.Id == Actor.Character.Id
         ? current : Actor.Character;
+
+    internal (uint DaybreakUsed, ushort Used, ushort Maximum, ushort BirthSeeds, byte Clears, byte Hidden) Tooltip()
+    {
+        var character = CurrentCharacter;
+        var fatigue = Actor.Session.FatigueForClient(character);
+        var daily = Actor.Session.PartyDaily(character.Id);
+        long seeds = character.Inventory.Items
+            .Where(item => item.Position.List == InventoryListType.Main && item.Core.ItemId == PandemoniumRegionalDropPolicy.BirthSeedId)
+            .Sum(item => (long)item.Core.Count);
+        // 客户端显示上限减耗用；恢复药可独立改变 Remaining。
+        return (daily.DaybreakUsed, checked((ushort)(fatigue.Maximum - fatigue.Remaining)),
+            fatigue.Maximum, (ushort)Math.Min(seeds, ushort.MaxValue), daily.Clears, daily.Hidden);
+    }
 }
 internal sealed record PartySnapshot(ushort Id, PartyMember[] Members, byte Leader, long Revision)
 {

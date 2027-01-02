@@ -102,15 +102,22 @@ internal static partial class InventoryTcpTests
             peer.Barrier();
             peer.Send(19, MoveItem(0, 65, stack.Id, 0, 0, 3, 0));
             peer.Expect(1, 19, MoveAck(0, 65, 20, 0, 3));
+            Bytes(peer.Expect(0, 14).Body.AsSpan(0, 9), [0, 1, 0, 65, 0, 255, 255, 255, 255], "消耗品移入快捷栏后清耗尽的背包源格");
+            var intoQuickFull = peer.Expect(0, 13).Body;
+            FullStack(intoQuickFull, 3, stack.Id, 20, 1234);
+            That(!PageSlot(intoQuickFull, 65), "消耗品入快捷栏全量不含已腾空的源格");
             peer.Barrier();
             That(fixture.Query("SELECT s.slot_index FROM character_inventory_slots s JOIN character_inventory_items i USING(item_uid) WHERE s.list_type=0 AND json_extract(i.item_core,'$.Kind')=2 ORDER BY s.slot_index") is [[3L], [67L]],
                 "consumable moves into quick slot without moving the other stack");
             peer.Send(19, MoveItem(0, 3, stack.Id, 0, 0, 67, otherStack.Id));
             peer.Expect(1, 19, MoveAck(0, 3, 1, 0, 67));
+            var swapQuickFull = peer.Expect(0, 13).Body;
+            FullStack(swapQuickFull, 3, otherStack.Id, 3, 1234);
+            FullStack(swapQuickFull, 67, stack.Id, 20, 1234);
             peer.Barrier();
             That(fixture.Query("SELECT s.slot_index,json_extract(i.item_core,'$.ItemId'),json_extract(i.item_core,'$.Value') FROM character_inventory_slots s JOIN character_inventory_items i USING(item_uid) WHERE s.list_type=0 AND json_extract(i.item_core,'$.Kind')=2 ORDER BY s.slot_index")
                 is [[3L, long quickId, 3L], [67L, long pageId, 20L]] && quickId == otherStack.Id && pageId == stack.Id,
-                "背包与快捷栏交换只有ACK，不清槽补回物品，并保持各自数量");
+                "背包与快捷栏交换发布快捷栏全量对齐，两格均非空不发清槽并各自保留数量");
             That(Equals(fixture.Query("SELECT item_uid FROM character_inventory_slots WHERE list_type=0 AND slot_index=67")[0][0], stackUid),
                 "整堆移动和交换不重建实例UID");
             before = Snapshot(fixture);
@@ -119,7 +126,7 @@ internal static partial class InventoryTcpTests
             peer.Barrier();
             That(Snapshot(fixture) == before, "同格零变化只有ACK，不发送物品差量或写库");
             peer.Send(19, MoveItem(0, 65, 0, 5, 0, 67, stack.Id));
-            peer.Expect(1, 19, MoveAck(0, 65, 5, 0, 67));
+            peer.Expect(1, 19, MoveAck(0, 67, 5, 0, 65));
             full = peer.Expect(0, 13).Body;
             FullStack(full, 65, stack.Id, 5, 1234);
             FullStack(full, 67, stack.Id, 15, 1234);
@@ -155,9 +162,13 @@ internal static partial class InventoryTcpTests
             peer.Barrier();
             peer.Send(19, MoveItem(0, 3, otherStack.Id, 0, 0, 8, 0));
             peer.Expect(1, 19, MoveAck(0, 3, 3, 0, 8));
+            Bytes(peer.Expect(0, 14).Body.AsSpan(0, 9), [0, 1, 0, 3, 0, 255, 255, 255, 255], "快捷栏格间整堆移动先清源格");
+            var quickTo8 = peer.Expect(0, 13).Body;
+            FullStack(quickTo8, 8, otherStack.Id, 3, 1234);
+            That(!PageSlot(quickTo8, 3), "快捷栏整堆移位全量不含腾空的 I3");
             peer.Barrier();
             That(fixture.Query("SELECT s.slot_index,json_extract(i.item_core,'$.Value') FROM character_inventory_slots s JOIN character_inventory_items i USING(item_uid) WHERE s.list_type=0 AND json_extract(i.item_core,'$.ItemId')=$p0", otherStack.Id) is [[8L, 3L]],
-                "快捷栏格间整堆移动同样只有ACK，保持实际槽位和数量");
+                "快捷栏格间整堆移动同样补发全量对齐，保持实际槽位和数量");
             var consumed = SortPage(peer, 2, 65, stack.Id, 20, "消耗品");
             FullStack(consumed, 8, otherStack.Id, 3, 1234);
             That(!PageSlot(consumed, 67), "消耗品整理把67紧凑到页首，不碰快捷栏");
@@ -214,7 +225,7 @@ internal static partial class InventoryTcpTests
                 "同epoch已通知10%后城镇脱装Actor/Player保持虚弱及原期限");
             var quickRequest = Convert.FromHexString("0003000000000000000000001500E047000000000000FFFFFFFF0000");
             peer.Send(19, quickRequest);
-            peer.Expect(1, 19, Convert.FromHexString("0100030001000000001500"));
+            peer.Expect(1, 19, Convert.FromHexString("0100150001000000000300"));
             Bytes(peer.Expect(0, 14).Body.AsSpan(0, 9), [0, 1, 0, 21, 0, 255, 255, 255, 255],
                 "装备移入快捷栏后清除背包源格");
             var quickList = peer.Expect(0, 13).Body;
@@ -331,7 +342,7 @@ internal static partial class InventoryTcpTests
             peer.Barrier();
             That(Snapshot(fixture) == beforeReplay, "replayed discard does not mutate storage");
             peer.Send(19, MoveItem(0, 8, 0, 0, 0, 10, weaponId));
-            peer.Expect(1, 19, MoveAck(0, 8, 1, 0, 10));
+            peer.Expect(1, 19, MoveAck(0, 10, 1, 0, 8));
             Bytes(peer.Expect(0, 14).Body.AsSpan(0, 9), [0, 1, 0, 10, 0, 255, 255, 255, 255],
                 "重启前快捷栏移动清除源格");
             var beforeRestart = peer.Expect(0, 13).Body;
@@ -446,6 +457,9 @@ internal static partial class InventoryTcpTests
             peer.Expect(0, 251, [1, 0, 0, 20, 0, 1]);
             peer.Send(19, MoveItem(0, 65, stack.Id, 0, 0, 4, 0));
             peer.Expect(1, 19, MoveAck(0, 65, 18, 0, 4));
+            Bytes(peer.Expect(0, 14).Body.AsSpan(0, 9), [0, 1, 0, 65, 0, 255, 255, 255, 255], "排序锁堆叠入快捷栏先清源格 I65");
+            var sortedToQuick = peer.Expect(0, 13).Body;
+            FullStack(sortedToQuick, 4, stack.Id, 18);
             peer.Expect(1, 714, [1, 0, 4, 0]);
             That(fixture.Query("SELECT json_extract(i.item_core,'$.SortLockFlag') FROM character_inventory_items i JOIN character_inventory_slots s USING(item_uid) WHERE s.list_type=0 AND s.slot_index=4") is [[0L]],
                 "无动画整堆移动仍清除排序锁并同步专属锁通知");

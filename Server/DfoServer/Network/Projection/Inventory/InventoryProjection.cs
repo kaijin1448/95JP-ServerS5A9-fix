@@ -187,9 +187,14 @@ internal sealed partial class InventoryProjection(CharacterStatComputer stats, T
         bool rebuildMoveList = silentMoveList.HasValue && changedSlots.Where(slot => slot.List == silentMoveList)
             .Select(plan.BeforeIndex.Find).Any(item => item is { Core.IsStackable: true } &&
                 receipt.Index.FindUid(item.Uid)?.Core.Count != item.Core.Count);
+        // 原装备路径保持不变；仅额外收窄覆盖 P31 非装备路径：同一 Main 列表内部挪位且涉及快捷栏 3–8 时，
+        // stackable 消耗品/材料/礼盒经 ACK19 本地搬移后若缺 NOTI14 清槽 + NOTI13 全量，客户端会停在错误槽位
+        // 并锁死后续拖放/使用。非装备的跨列表（公会勋章容器38→Main3、跨栏穿脱）与技能登记换装保持原行为。
+        bool sameMainListMove = result.MoveSource is { List: InventoryListType.Main } &&
+            result.MoveDestination is { List: InventoryListType.Main };
         bool quickEquipmentMoved = plan.Reason == "move_item" && changedSlots.Any(slot =>
-            slot.List == InventoryListType.Main && QuickSlotEquipmentRules.IsQuickSlot(slot) &&
-            (plan.BeforeIndex.Find(slot)?.Core.Kind == ItemKind.Equipment ||
+            QuickSlotEquipmentRules.IsQuickSlot(slot) &&
+            (sameMainListMove || plan.BeforeIndex.Find(slot)?.Core.Kind == ItemKind.Equipment ||
              receipt.Index.Find(slot)?.Core.Kind == ItemKind.Equipment));
         bool creatureDetailsChanged = silentMoveList != InventoryListType.Pet &&
             changedSlots.Any(slot => !(inPlaceCreature && slot == creatureSlot) && receipt.Index.Find(slot)?.Creature is not null);

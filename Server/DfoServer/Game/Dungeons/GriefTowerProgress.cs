@@ -18,9 +18,8 @@ internal sealed record GriefTowerAdmission(GriefTowerProgress Before, GriefTower
                 decision.UsesInvitation != (state.CharacterDay == decision.Day) ||
                 state.CharacterDay == decision.Day && state.CharacterCleared)
                 throw new InvalidDataException("悲叹准入规划与原日状态不一致");
+            // 账号计数只累加审计，不拦截其它角色的基础入场；角色当日重复入场必须由UsesInvitation区分。
             int used = state.AccountDay == decision.Day ? state.AccountUsed : 0;
-            if (!decision.UsesInvitation && used >= decision.AccountLimit)
-                throw new InvalidDataException("悲叹账号额度已耗尽");
             return new(decision.Day, checked(used + (decision.UsesInvitation ? 0 : 1)),
                 decision.Day, false, state.Layer);
         }

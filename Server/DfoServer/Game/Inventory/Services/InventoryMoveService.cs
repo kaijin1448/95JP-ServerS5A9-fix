@@ -211,8 +211,10 @@ internal static class InventoryMoveService
 
         var after = before with { Items = planned.Values.OrderBy(item => item.Position.List).ThenBy(item => item.Position.Index).ToImmutableArray() };
         after.Validate(allocating: true);
-        // 自动合并必须按实际移动方向回复；其他移动（尤其穿脱）仍保持原请求顺序。
-        bool forward = sourceSlot == request.Source || source.Core.IsStackable && sourceSlot.List != destinationSlot.List;
+        // ACK19 同容器由客户端按「第一槽搬到第二槽」同步本地结果：同容器搬移（含 empty-first 目标槽写在首位）
+        // 必须回真实源→真实目标，否则客户端会把物品反向搬回原格且无纠正通知；跨容器穿脱仍保持原请求端点顺序。
+        bool forward = sourceSlot == request.Source || sourceSlot.List == destinationSlot.List ||
+            source.Core.IsStackable && sourceSlot.List != destinationSlot.List;
         var titleSlot = new InventorySlot(InventoryListType.Equipment, 13);
         bool titleSlotChanged = sourceSlot == titleSlot || destinationSlot == titleSlot;
         return new(true, 0, new(before, after, "move_item", Precondition())

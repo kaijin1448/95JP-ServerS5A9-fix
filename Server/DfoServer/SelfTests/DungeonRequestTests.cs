@@ -73,6 +73,7 @@ internal static class DungeonRequestTests
         foreach (var (reason, code) in new (string, byte)[]
         {
             ("dimension-daily-exhausted", 246), ("dazzlement-daily-entry-exhausted", 246),
+            ("dazzlement-unclaimed-weekly-reward", 246),
             ("grief-tower-invitation-required", 17), ("evildom-war-fatigue-required", 22),
             ("evildom-war-incount-exhausted", 246), ("grief-tower-account-quota-exhausted", 246),
             ("incount-resource-unavailable", 9), ("grief-tower-item-catalog-unavailable", 9)

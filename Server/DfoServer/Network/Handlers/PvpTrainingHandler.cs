@@ -76,7 +76,7 @@ internal sealed class PvpTrainingHandler(PvpArcadeCatalog arcade,PvpPracticeComb
     internal async Task<CommandResult> CreateAsync(GameConnectionContext context,Packet packet)
     {
         var request=PvpTrainingRequests.Create(packet.Body);
-        // 普通练习覆盖决斗城镇各地区；10/4仍先匹配原接取及训练条件。
+        // 普通练习覆盖决斗城镇各地区；10/4仍先匹配原接取及训练条件，无活跃训练任务时按自由练习回退。
         if (request is { Kind: 1, MapIndex: 0, Setting: 0, Mode: 0 } &&
             context.Session.Selected is { Position.Town: 10, Position.Area: <= 7 and not 4 })
         {
@@ -107,6 +107,21 @@ internal sealed class PvpTrainingHandler(PvpArcadeCatalog arcade,PvpPracticeComb
                 bool Current() => context.Session.CanPublishPvpPractice(practice);
                 await PublishEntryAsync(context, practice.Actor.Character, Room(practice.Actor.Character.Id, false, 10), "pvp_arcade", Current);
                 log.Write("pvp_arcade", new { Connection = context.Id, Instance = practice.Instance, Mode = arcadePlan.Mode.Index,
+                    Town = standalone.Position.Town, Area = standalone.Position.Area });
+                return CommandResult.Handled;
+            }
+        }
+        // 连招/决斗练习入口在所有活跃任务均构造不出连招训练实例（如只剩2679或任务条件已清零）时回退自由练习，不绑定任务或推进进度。
+        if (receipt is null && request is { Kind: 1, MapIndex: 0, Setting: 0, Mode: 0 } &&
+            standalone is { Position.Town: 10, Position.Area: <= 7 } &&
+            !HasComboTrainingCandidate(standalone, quests, combos))
+        {
+            var practice = context.Session.BeginPvpPractice(context.BlocksTownActions, combos.Resolve(standalone.Job, (byte)(standalone.GrowType & 15)), expected: standalone);
+            if (practice is not null)
+            {
+                bool Current() => context.Session.CanPublishPvpPractice(practice);
+                await PublishEntryAsync(context, practice.Actor.Character, PracticeRoom(practice.Actor.Character), "pvp_practice", Current);
+                log.Write("pvp_practice", new { Connection = context.Id, Accepted = true, Instance = practice.Instance,
                     Town = standalone.Position.Town, Area = standalone.Position.Area });
                 return CommandResult.Handled;
             }
@@ -162,6 +177,19 @@ internal sealed class PvpTrainingHandler(PvpArcadeCatalog arcade,PvpPracticeComb
         await context.Notify(NotiPacketType.USERINFO,
             TownPackets.Player(identity.SkillCharacter, stats.Compute(identity.SkillCharacter), identity.AdventureLevel, identity.Channel),
             $"{action}_player", guard);
+    }
+
+    // 与 Prepare 的 Kind=1 分支同一 PrepareCombo 合同：存在任一可入场连招训练候选时不回退自由练习。
+    internal static bool HasComboTrainingCandidate(Character character, QuestCatalog quests, PvpPracticeComboCatalog combos)
+    {
+        byte grow = (byte)(character.GrowType & 15);
+        foreach (var active in character.ActiveMainQuests)
+        {
+            if (active.ConditionState == 0 || !quests.TryGet(active.QuestId, out var quest) ||
+                !PvpTrainingProgress.Valid(quest, active.ConditionState)) continue;
+            if (PvpTrainingEntry.PrepareCombo(character, quest, combos.Resolve(character.Job, grow)) is not null) return true;
+        }
+        return false;
     }
 
     // 同一角色可能同时接取多条风云任务（例如多步训练链和2679并行）；按原活动任务顺序尝试，

@@ -414,12 +414,14 @@ internal static class PvpArenaTcpTests
         params (ushort Id, uint Kills)[] fighters)
     {
         PvpMissionTcpChecks.Update(peer, fixture);
+        byte[] record = peer.Expect(0, 48).Body;
         byte[] body = peer.Expect(0, 47).Body;
         var receipts = fixture.Query("SELECT receipt_json FROM character_pvp_rating_claims WHERE receipt_json IS NOT NULL")
             .Select(row => JsonSerializer.Deserialize<PvpRatingReceipt>((string)row[0])!).ToArray();
         var own = receipts.Where(row => row.CharacterId == peer.Id).MaxBy(row => row.Revision)!;
         var frozen = JsonSerializer.Deserialize<PvpArenaResultRecord>((string)fixture.Query(
             "SELECT result_json FROM pvp_arena_match_results WHERE match_id=$p0", own.MatchId.ToString("N"))[0][0])!;
+        PvpRecordTcpChecks.Result(fixture, record, own, frozen, receipts);
         That(body.Length == 26 + 23 * fighters.Length && body[0] == winner && U32(body, 1) == 0 &&
             body[5] == own.Change.Grade && U32(body, 6) == unchecked((uint)own.Change.ExperienceDelta) && body[10] == fighters.Length,
             "真实47完整长度、胜席、胜点绝对余额及本人的持久评分回执一致");

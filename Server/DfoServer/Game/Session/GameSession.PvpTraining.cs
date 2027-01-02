@@ -56,6 +56,7 @@ internal sealed partial class GameSession
         bool manual=false,ItemCatalog? items=null,GoldLimitCatalog? goldLimits=null,EpicPieceCatalog? pieces=null)=>owner.Execute(()=>
     {
         if(!manual && ReadPvpSkillTrigger(questId,condition) is { } skill) return skill;
+        if(!manual && ReadPvpManualCompletionTrigger(questId,condition,questCatalog??quests) is { } manualDone) return manualDone;
         if (!Ready || Phase!=SessionPhase.PvpRoom || pvpTraining is not { } run ||
             (!run.Entry.IsCombo && !run.Round.Complete) ||
             run.Generation!=owner.Generation || run.SelectionEpoch!=SelectionEpoch ||
@@ -98,6 +99,23 @@ internal sealed partial class GameSession
         pendingQuestLifecycle=null;
         return receipt;
     });
+
+    // 2674原生客户端在末轮1269取得秘笈后先退房回城再发33(0x40)；此时训练实例已结束，凭已清零三通道与背包秘笈幂等确认。
+    QuestLifecycleReceipt? ReadPvpManualCompletionTrigger(ushort questId,QuestClientCondition condition,QuestCatalog catalog)
+    {
+        if(!Ready || Phase!=SessionPhase.Town || pvpTraining is not null || pvpPractice is not null ||
+            pendingQuestCompletion is not null || pendingQuestLifecycle is not null ||
+            pendingQuestQuickClear is { CommitStarted: true } ||
+            condition is not {Channel:0x40,Value:0,Reserved:0} ||
+            !catalog.TryGet(questId,out var quest) || !PvpTrainingProgress.Manual(quest) ||
+            Selected is not { } character ||
+            !character.ActiveMainQuests.Any(row=>row.QuestId==questId && row.ConditionState==0 && row.AcceptanceId!=Guid.Empty) ||
+            !character.Inventory.Items.Any(item=>item.Position.List==DfoServer.Game.Inventory.Models.InventoryListType.Main &&
+                item.Core.ItemId==PvpTrainingProgress.ManualItemId && item.Core.Count>0 && item.Core.EquipmentLockId==0 &&
+                !item.Core.IsExpired(DateTimeOffset.UtcNow.ToUnixTimeSeconds()))) return null;
+        return new(character,null,owner.Generation,SelectionEpoch,Phase,null,"2674秘笈已取得且三通道已清零，城镇收尾确认")
+            {Outcome=QuestLifecycleOutcome.Unchanged};
+    }
 
     public PvpTrainingLifecycleReceipt? EndPvpTraining(Guid instance) => owner.Execute(()=>
     {

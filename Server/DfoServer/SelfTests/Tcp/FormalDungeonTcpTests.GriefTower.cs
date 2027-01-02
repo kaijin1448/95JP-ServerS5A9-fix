@@ -63,7 +63,7 @@ internal static partial class FormalDungeonTcpTests
             QuestLifecycleTcpTests.DrainNotifications(peer);
             var first = EnterGrief(peer,1,questId:2929);
             That(Tickets()==tickets && fixture.Query("SELECT used FROM account_grief_tower") is [[1L]],
-                "正式基础入场与尝试号提交同一事务，不消耗重试票或疲劳");
+                "正式基础入场与尝试号提交同一事务，不消耗重试票或疲劳，审计计数累加1");
             ReturnGrief(peer);
             That(fixture.Query("SELECT condition_state FROM character_active_main_quests WHERE character_id=$p0 AND quest_id=2929",created.Id) is [[1L]] &&
                 fixture.Query("SELECT count(*) FROM character_grief_tower_clears") is [[0L]],"未死亡清图的退出不生成任务或塔通关回执");
@@ -111,10 +111,13 @@ internal static partial class FormalDungeonTcpTests
                 "06:00精确重置首层入口与当前第二层的基础剩余，未把楼层当作独立日额度");
             var second = EnterGrief(peer,2);
             That(U32(second,14)==dungeons.ResolveOrdinaryMaze(dungeons.Get(5116),dungeons.Get(5116).Mazes.Single()).GriefRoom!.Id &&
-                fixture.Query("SELECT used FROM account_grief_tower") is [[1L]],"跨游戏日重置账号额度，首层入口映射持久第二层及真实MAP");
+                fixture.Query("SELECT used FROM account_grief_tower") is [[1L]],"跨游戏日重置角色基础额度，首层入口映射持久第二层及真实MAP");
             ClearGrief(peer,second,2);
             That(fixture.Query("SELECT cleared,layer FROM character_grief_tower") is [[1L,3L]],"重连及跨日后继续实际层，不恢复首层");
         }
+        // 当前时钟仍是 2026-10-27 06:00 后，角色 created（角色A）已于今日通关、account_grief_tower.used=1。
+        VerifySecondCharacterDailyQuotaAsync(fixture, resources, fixture.Options.DevelopmentAccount, position, done, clock);
+
         Console.WriteLine($"PASS {Count-checks} 悲叹正式TCP入场、失败扣票重试、APC报告清图、1267、2929交付及跨日续层（合成报告，非实机验收）");
 
         long Tickets()
@@ -143,6 +146,7 @@ internal static partial class FormalDungeonTcpTests
             That(peer.DungeonEnterCounts[5115] == (remaining, 0) && peer.DungeonEnterCounts[5114 + layer] == (remaining, 0),
                 "选图前悲叹入口和实际楼层的550剩余与挑战日一致，两祭坛仍各3次");
             byte[] notice=peer.Expect(0,27).Body;
+            peer.Expect(0,1487);
             That(notice.Length==42 && U16(notice,39)==layer,"真实27下发持久悲叹楼层");
         }
         byte[] EnterGrief(TcpPeer peer,int layer,bool invitation=false,ushort questId=0)
@@ -219,6 +223,145 @@ internal static partial class FormalDungeonTcpTests
             That(fixture.Snapshot("SELECT * FROM character_grief_tower_clears ORDER BY task_attempt")==committed &&
                 fixture.Snapshot("SELECT * FROM character_inventory_items ORDER BY item_uid")==inventory,
                 "精确46重放复用奖励回执，不重复抽奖或推进楼层");
+        }
+    }
+
+    // 复现线上 P26：角色 A 当日入场并通关悲叹后，同账号角色 B 有角色日次数却被账号额度拦截。
+    static void VerifySecondCharacterDailyQuotaAsync(TcpTestFixture fixture, TcpTestResources resources,
+        string account, Location position, HashSet<int> done, GriefClock clock)
+    {
+        int before = Count;
+        var repository = new CharacterRepository(fixture.Database, resources.Quests);
+        var growth = SelfTestCatalogs.Growth(resources.Archive);
+        Character second, third;
+        using (var owner = new AccountOwners().Acquire(account, () => { }))
+        {
+            NewCharacter Prepare(string name)
+            {
+                var candidate = CharacterCreation.Prepare(name, resources.Characters.Get(0), position, position, resources.Learning.Get);
+                return candidate with
+                {
+                    Level = 90, AcceptedStoryLevel = 90, CompletedQuests = done.ToArray(),
+                    InitialLearning = SkillPointLedger.Synchronize(0, 0, 90, candidate.InitialLearning with
+                        { Experience = growth.GetLevelStartExperience(90) }, resources.Learning)
+                };
+            }
+            second = repository.Create(owner, Prepare("GriefSecond"));
+            third = repository.Create(owner, Prepare("GriefThird"));
+        }
+        ushort slotB = second.Slot;
+        ushort slotC = third.Slot;
+
+        long auditUsed()
+        {
+            var rows = fixture.Query("SELECT used FROM account_grief_tower WHERE account=$p0", account);
+            return rows.Length == 0 ? 0 : Convert.ToInt64(rows[0][0]);
+        }
+        byte[] SelectionFor(uint dungeonId)
+        {
+            var request = Selection();
+            BinaryPrimitives.WriteUInt32LittleEndian(request, dungeonId);
+            BinaryPrimitives.WriteUInt32LittleEndian(request.AsSpan(16), 0);
+            return request;
+        }
+        void OpenSelection(TcpPeer peer, bool cleared, byte remaining, int layer)
+        {
+            peer.Send(15, new byte[4]); peer.Expect(1, 15, [1]); peer.Expect(0, 3);
+            peer.Expect(0, 1536); peer.Expect(0, 1303, [0x34, cleared ? (byte)1 : (byte)0]); peer.ExpectAltarEnterCounts();
+            peer.Expect(0, 27); peer.Expect(0, 1487);
+            That(peer.DungeonEnterCounts[5115] == (remaining, 0) && peer.DungeonEnterCounts[5114 + layer] == (remaining, 0),
+                $"角色 {peer.Id} 选图悲叹550剩余与角色自身挑战日一致（期望{remaining}）");
+        }
+
+        // 先把角色 A 保持“今日已通关”状态，精确复刻线上“首角色已通关后切第二角色”的前置。
+        long usedBeforeB = auditUsed();
+        var aId = Convert.ToUInt16(fixture.Query("SELECT id FROM characters WHERE account=$p0 AND name='GriefFormal'", account).Single()[0]);
+        That(fixture.Query("SELECT cleared,game_day FROM character_grief_tower WHERE character_id=$p0", aId) is [[1L, 20261027L]],
+            "前置角色A已于今日（游戏日20261027）通关悲叹之塔");
+
+        // 主回归：角色 A 今日已通关（account_grief_tower.used=1），切到角色 B 仍有角色基础次数。
+        using (var peer = Open(fixture, account))
+        {
+            peer.Select(slotB, prepared: true, resumeTown: true, room: resources.Towns.IsRoom(position, done));
+            peer.DungeonEnterCounts.TryGetValue(5115, out var initial);
+            That(initial == (1, 0), "首角色A今日已通关后，第二角色B初始化550剩余投影为1");
+            OpenSelection(peer, false, 1, 1);
+            peer.Send(16, SelectionFor(5115));
+            var info = peer.Expect(0, 28).Body;
+            var map = peer.Expect(0, 29).Body;
+            That(U32(info, 0) == 5115 && map[18] > 0, "第二角色B首次基础入场被正式28/29放行，不返回246账号次数上限");
+            LoadGrief(peer);
+            long clearCountBefore = Convert.ToInt64(fixture.Query("SELECT count(*) FROM character_grief_tower_clears").Single()[0]);
+            ClearSecondGrief(peer, map);
+            That(auditUsed() == usedBeforeB + 1 &&
+                fixture.Query("SELECT cleared FROM character_grief_tower WHERE character_id=$p0", second.Id) is [[1L]] &&
+                Convert.ToInt64(fixture.Query("SELECT count(*) FROM character_grief_tower_clears").Single()[0]) == clearCountBefore + 1,
+                "第二角色B实际通关后审计计数累加，本角色标记当日已通关");
+
+            ReturnFromActiveDungeon(peer);
+            // 角色 B 通关后：1303 已通关=1、550 剩余=0，再入报当日已通关（现有静默9，不能是246账号次数）。
+            OpenSelection(peer, true, 0, 2);
+            peer.Send(16, SelectionFor(5115)); peer.Expect(1, 16, [0, 9, 0, 0]); peer.Barrier();
+        }
+
+        // 第三角色 C 进入后未通关退出：仍恢复已用基础状态，无票再入要求邀请函（17），不免费恢复。
+        using (var peer = Open(fixture, account))
+        {
+            peer.Select(slotC, prepared: true, resumeTown: true, room: resources.Towns.IsRoom(position, done));
+            OpenSelection(peer, false, 1, 1);
+            peer.Send(16, SelectionFor(5115));
+            peer.Expect(0, 28); peer.Expect(0, 29); LoadGrief(peer);
+            ReturnFromActiveDungeon(peer);
+            OpenSelection(peer, false, 0, 1);
+            peer.Send(16, SelectionFor(5115)); peer.Expect(1, 16, [0, 17, 0, 0]); peer.Barrier();
+        }
+
+        // 06:00 跨游戏日前后：05:59:59 角色 B 仍显示已用 0 次，06:00 精确重置回 1 次并可基础入场（B 首通在第1层，下一层为第2层）。
+        clock.Now = new(2026, 10, 28, 5, 59, 59, TimeSpan.FromHours(8));
+        using (var peer = Open(fixture, account))
+        {
+            peer.Select(slotB, prepared: true, resumeTown: true, room: resources.Towns.IsRoom(position, done));
+            OpenSelection(peer, true, 0, 2);
+        }
+        clock.Now = new(2026, 10, 28, 6, 0, 0, TimeSpan.FromHours(8));
+        using (var peer = Open(fixture, account))
+        {
+            peer.Select(slotB, prepared: true, resumeTown: true, room: resources.Towns.IsRoom(position, done));
+            OpenSelection(peer, false, 1, 2);
+            peer.Send(16, SelectionFor(5115)); peer.Expect(0, 28); peer.Expect(0, 29);
+        }
+
+        Console.WriteLine($"PASS {Count - before} 悲叹同账号多角色各自每日1次基础额度、邀请函重试与06:00重置回归");
+
+        void ReturnFromActiveDungeon(TcpPeer peer)
+        {
+            peer.Send(42, []); peer.Expect(1, 42, [1]); peer.Expect(0, 3); peer.Expect(0, 24);
+            RefreshedQuests(peer); peer.Barrier();
+        }
+        void LoadGrief(TcpPeer peer)
+        {
+            int counts = 0;
+            QuestLifecycleTcpTests.DrainNotifications(peer, packet =>
+            {
+                if (packet.Opcode == 550)
+                {
+                    That(packet.Body.Length == 6 && packet.Body[4] == 0 && packet.Body[5] == 0,
+                        "入场提交后立即同步首层/当前层550剩余0");
+                    counts++;
+                }
+                else
+                    That(packet.Opcode is 14 or 719, "基础入场后仅有预期通知差量: " + packet.Opcode);
+            });
+            That(counts >= 1, "基础入场后已核对首层/当前层550通知");
+            Load(peer); peer.Barrier();
+        }
+        void ClearSecondGrief(TcpPeer peer, byte[] map)
+        {
+            var rows = Enumerable.Range(0, map[18]).Select(index => 19 + index * 22).ToArray();
+            foreach (int at in rows) peer.Send(39, Death(U16(map, at + 6), peer.Id, map[at + 12]));
+            QuestLifecycleTcpTests.DrainNotifications(peer);
+            peer.Send(46, global::DfoServer.DungeonSettlementProtocolTests.Report(peer.Id, 90));
+            QuestLifecycleTcpTests.DrainNotifications(peer);
         }
     }
 }

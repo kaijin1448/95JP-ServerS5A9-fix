@@ -40,6 +40,9 @@ internal static class PvpMatchingTcpTests
         a.Send(520, Queue()); a.Expect(1, 520, [0, 0x17, 0]);
         a.Send(521, [1, 0, 0]); a.Expect(1, 521, [0, 0x17, 0]);
         a.Select(prepared: true); a.Barrier();
+        That(a.PvpRecord.SequenceEqual(PvpRecordTcpChecks.Empty), "未评分角色收到完整初始决斗记录");
+        a.Send(374, Build(w => w.Write(a.Id)));
+        a.Expect(1, 374, [0]);
         a.Send(195); a.Expect(1, 195, Build(w =>
         {
             w.Write((byte)1); w.Write(0u); w.Write((byte)4);
@@ -196,8 +199,8 @@ internal static class PvpMatchingTcpTests
             JsonSerializer.Deserialize<PvpRatingState>((string)rows.Single(row => Convert.ToInt64(row[0]) == b.Id)[2]) is
                 { Played: 1, Wins: 0, Losses: 1 } && assets == f.Snapshot(),
             "匹配TCP战斗使用独立评分来源，双方各入账一次且不改角色资产");
-        PvpRecordTcpChecks.Score(f, a, a.Id, true, wins: 1, recentWins: 1, streak: 1, highest: 1);
-        PvpRecordTcpChecks.Score(f, b, b.Id, true, losses: 1, recentLosses: 1);
+        PvpRecordTcpChecks.Score(f, a, a.Id, true, wins: 1, recentWins: 1, streak: 1, highest: 1, opponentJob: 0);
+        PvpRecordTcpChecks.Score(f, b, b.Id, true, losses: 1, recentLosses: 1, opponentJob: 0);
         PvpRecordTcpChecks.Score(f, b, a.Id, false, wins: 1, recentWins: 1, streak: 1, highest: 1);
         PvpRecordTcpChecks.Score(f, a, a.Id, true, view: 5);
         a.Send(57);

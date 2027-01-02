@@ -17,7 +17,7 @@ internal sealed partial class GameSession
         if (index is not null && entry is null) return null;
         var now = (timeProvider ?? TimeProvider.System).GetUtcNow();
         var state = repository.ReadSelectionContents(owner, entry, now);
-        return new SelectionContentsReceipt(roster, index, ShopPurchaseCount.Today(now), QuestCycle.Day(now), rules.Towers(state),
+        return new SelectionContentsReceipt(roster, index, ShopPurchaseCount.Today(now), QuestCycle.Day(now), rules.Towers(state, QuestCycle.Day(now)),
             entry is null ? null : rules.Character(state, entry.Id, now), repository.ReadAdventureWeeklyConfig(owner), quotaDisplayRevision);
     });
 

@@ -26,12 +26,15 @@ internal static class PvpArenaResultProjection
     }
 
     public static bool TryQueue(GameConnectionContext context, PvpArenaService arena, PvpArenaResultDelivery delivery,
-        PvpMissionProjection? missions = null)
+        PvpRecordProjection records, PvpMissionProjection? missions = null)
     {
         bool Current() => arena.CanPublishResultDelivery(delivery);
         if (!Current()) return false;
         byte[] body = Body(delivery);
+        byte[] record = records.Body(context.Owner, delivery.Receipt.CharacterId, delivery);
         if (missions?.Queue(context, update: true, Current) == false) return false;
-        return context.Sender.TryPost(0, (ushort)NotiPacketType.END_PVP, body, "pvp_arena_result", Current);
+        return context.Sender.TryPostBatch([
+            new(0, (ushort)NotiPacketType.PVP_RECORD, record, "pvp_record_update"),
+            new(0, (ushort)NotiPacketType.END_PVP, body, "pvp_arena_result")], Current);
     }
 }

@@ -61,6 +61,12 @@ internal static class PvpGradeProjectionTests
                 "公开等级捕获不替换Selected或成员引用");
             store.State = store.State with { PowerTitle = 9 };
             var titled = session.PublicCharacter(selected.Id)!;
+            var records = new PvpRecordQuery(repository, repository);
+            foreach (bool self in new[] { true, false })
+            {
+                var score = records.Capture(session.CaptureSocialActor()!, selected.Id, 6, self, -1)!;
+                Bytes(PvpRecordPackets.Score(score)[5..7], [1, 9], "375使用目标真实段位和称号，不截断RP");
+            }
             That(titled.PvpGrade == new PvpDisplayGrade(1, 9) && snapshot.PvpGrade == 1,
                 "称谓与经验等级同源捕获，既有公开快照保持不可变");
             That(calculator.Calculate(store.State, PvpRatingMode.Matching, PvpArenaOutcome.Win, calculator.Initial()).After.PowerTitle == 9 &&

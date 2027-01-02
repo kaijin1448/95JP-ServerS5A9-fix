@@ -39,7 +39,7 @@ internal sealed partial class GameSession
 
     public DungeonEnterCountReceipt? CaptureGriefTowerEnterCounts(GriefTowerCatalog catalog, bool onlyForSelection = false)
     {
-        // 复用现有每日一次基础挑战规则，不把旧enterable count声明解释成剩余或邀请函重试额度。
+        // 每角色每日基础挑战1次（CharacterDay标记当日已入场），与准入策略及客户端550/1303剩余展示一致。
         int entrance = catalog.FloorsByDungeon.Values.Single(floor => floor.Layer == 1).DungeonId;
         return owner.Execute(() =>
         {
@@ -85,8 +85,11 @@ internal sealed partial class GameSession
     {
         if (incounts is null || Selected is not { } character || incounts.Find(530) is not { Limit: > 0 } row)
             return (DungeonEnterCount?)null;
-        var usage = repository.LoadDungeonIncount(owner, character.Id, row.CountKey, IncountPeriod(row.CountKey));
-        return new DungeonEnterCount(530, checked((byte)Math.Min(DungeonIncountPolicy.DailyRemaining(row, usage), DungeonIncountCatalog.DaybreakDailyLimit)), 0);
+        var period = IncountPeriod(row.CountKey);
+        var usage = repository.LoadDungeonIncount(owner, character.Id, row.CountKey, period);
+        byte remaining = checked((byte)Math.Min(DungeonIncountPolicy.DailyRemaining(row, usage), DungeonIncountCatalog.DaybreakDailyLimit));
+        partyDaybreak = new(character.Id, SelectionEpoch, period.Day, (uint)(DungeonIncountCatalog.DaybreakDailyLimit - remaining));
+        return new DungeonEnterCount(530, remaining, 0);
     });
 
     public bool InDaybreakArea() => owner.Execute(() => Selected is { } character &&

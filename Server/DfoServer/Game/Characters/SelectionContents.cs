@@ -27,25 +27,27 @@ internal sealed class SelectionContentsRules(TowerOfDespairCatalog despair, Grie
     DungeonIncountCatalog incounts, EvildomWarCatalog? war, RaidWeeklyCycle? lukeCycle = null,
     AdventureCatalog? adventure = null)
 {
-    public SelectionTowerCounts Towers(SelectionContentsState state)
+    public SelectionTowerCounts Towers(SelectionContentsState state, int gameDay)
     {
         int towerBonus = despair.AdventureCounts
             .Where(row => state.AdventureLevel >= row.MinimumLevel && state.AdventureLevel <= row.MaximumLevel)
             .Select(row => row.AdditionalCount).DefaultIfEmpty().Single();
         int benefitBonus = AdventureBenefitPolicy.DespairTowerExtraEntries(state.AdventureLevel, adventure);
         int despairMaximum = checked(despair.AccountMaximum + Math.Max(towerBonus, benefitBonus));
-        int griefMaximum = checked(grief.DeclaredAccountMaximum + grief.DeclaredAdventureBands
-            .Where(row => state.AdventureLevel >= row.MinimumLevel && state.AdventureLevel <= row.MaximumLevel)
-            .Sum(row => row.AdditionalCount));
+        // 1298在悬停具体角色时带该角色的Grief状态（未指定角色时CharacterDay=0），悲叹项与角色每日1次一致。
+        byte griefRemaining = state.Grief.CharacterDay == gameDay ? (byte)0 : (byte)1;
         return new(Math.Max(0, despairMaximum - state.DespairUsage.AccountCharacters), despairMaximum,
-            Math.Max(0, griefMaximum - state.Grief.AccountUsed), griefMaximum);
+            griefRemaining, 1);
     }
 
     public SelectionContents Character(SelectionContentsState state, ushort character, DateTimeOffset now)
     {
         // 客户端把这两项从资源日上限中相减；重试不能把已用基础额度累加成负剩余。
         int despairUsed = state.DespairUsage.CharacterEntries > 0 || state.Despair.LastClearDay == ShopPurchaseCount.Today(now) ? 1 : 0;
-        int griefUsed = state.Grief.CharacterDay == QuestCycle.Day(now) ? grief.DeclaredEnterableCount : 0;
+        // 客户端704悲叹公式是 PVF[enterable count] - griefUsed（客户端0x62039fc，本版=2）：
+        // 本角色每日基础1次，故当日未入场发 enterableCount-1（客户端算得剩1），当日已入场发 enterableCount（算得剩0）。
+        bool griefEnteredToday = state.Grief.CharacterDay == QuestCycle.Day(now);
+        int griefUsed = Math.Max(0, grief.DeclaredEnterableCount - (griefEnteredToday ? 0 : 1));
         // 悬停面板的眩惑字段是本周期已通关层数（0..7），不是当日入场次数。
         int dazzlementUsed = (state.DazzlementProgress ?? DazzlementTowerProgress.Initial(0))
             .ForPeriod(DazzlementTowerAdmission.At(now).Week).ClearedFloors;

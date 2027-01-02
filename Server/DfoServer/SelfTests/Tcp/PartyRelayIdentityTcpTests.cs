@@ -4,6 +4,9 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using DfoServer.Game.Accounts;
+using DfoServer.Game.Inventory.Services;
+using DfoServer.Persistence;
 using static DfoServer.Testing.TestCheck;
 using static DfoServer.Testing.TcpPeer;
 
@@ -23,6 +26,21 @@ internal static class PartyRelayIdentityTcpTests
         using var beta = Open(fixture, "relayidentityb");
         alpha.Create("RelayA");
         beta.Create("RelayB");
+        using (var owner = new AccountOwners().Acquire("relayidentityb", () => { }))
+        {
+            var repository = new CharacterRepository(fixture.Database);
+            var actor = repository.LoadCharacter(owner, 0);
+            var items = resources.ItemResources;
+            var inventory = new InventoryService(items.Items, items.GoldLimits, items.EpicPieces);
+            InventoryService.Commit(repository, owner, actor, inventory.Grant(actor, [new(10161610, 321)]));
+        }
+        var period = DfoServer.Game.Dungeons.DungeonIncountPolicy.Period(fixture.UtcNow);
+        int day = DfoServer.Game.Dungeons.AssaultModeEntryPolicy.DayKey(TimeProvider.System.GetLocalNow());
+        fixture.Sql("UPDATE character_fatigue SET remaining=77 WHERE character_id=$p0", beta.Id);
+        fixture.Sql("INSERT INTO character_assault_daily(character_id,account,day,clear_count,hidden_count) " +
+            "SELECT id,account,$p1,3,1 FROM characters WHERE id=$p0", beta.Id, day);
+        fixture.Sql("INSERT INTO character_dungeon_incount(character_id,account,dungeon,day,daily_used,week,weekly_used) " +
+            "SELECT id,account,530,$p1,1,$p2,1 FROM characters WHERE id=$p0", beta.Id, period.Day, period.Week);
         That(alpha.Id < beta.Id, "身份专项按建角顺序建立小/大Actor，UDP到包顺序明确");
 
         // 两人都在没有Selected时上报。选角后绝不再次发送C2S2，必须由选角路径补记TCP来源。
@@ -116,6 +134,12 @@ internal static class PartyRelayIdentityTcpTests
                         "每行端点都使用专项中继的回环地址和共享端口");
                 }
                 That(actors.SetEquals([first, second]), "端点表同时包含两名实际组队角色");
+            }
+            if (opcode == 9)
+            {
+                Bytes(packet.Body[^33..], Convert.FromHexString(
+                    "0302000000" + "0000000000009C00000000000000" + "010000004F009C00410103010000"),
+                    "两端按槽位读取疲劳156/156和77/156、诞生之芽0和321、黎明已用0和1、强袭已用0+0和3+1");
             }
             if (opcode == 26) Bytes(packet.Body, [0], "组队主机为实际邀请者所在0号槽");
             if (opcode == 8) Bytes(packet.Body, Peer(second, invitation: false), "邀请者收到另一成员已接受的真实通知");

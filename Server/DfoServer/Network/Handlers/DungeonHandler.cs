@@ -51,8 +51,9 @@ internal sealed partial class DungeonHandler(ServerLog log, DungeonCatalog dunge
     // EntryCost 统一返回 exhausted 原因，日/周及账号/角色账本都不能退化为静默 ACK。
     internal static DungeonSelectionError SelectionErrorForReason(string? entryReason, bool party = false) =>
         entryReason == "practice-entry-limit" ? DungeonSelectionError.MemberEntryLimit :
+        // 眩惑未领上周奖励同样回246：客户端 0233A57E 在目标为眩惑且 +0x78=1 时改弹 dstr 15082「贮藏箱中有未领取的奖励， 无法进入。」。
         entryReason is "dungeon-incount-exhausted" or "dungeon-account-incount-exhausted" or "evildom-war-incount-exhausted" or
-            "dimension-daily-exhausted" or "dazzlement-daily-entry-exhausted" or "grief-tower-account-quota-exhausted"
+            "dimension-daily-exhausted" or "dazzlement-daily-entry-exhausted" or "dazzlement-unclaimed-weekly-reward" or "grief-tower-account-quota-exhausted"
             ? DungeonSelectionError.DungeonLimitOrStorageReward
             : entryReason is "fatigue-exhausted" or "evildom-war-fatigue-required" || entryReason?.StartsWith("start-fatigue-insufficient:", StringComparison.Ordinal) == true
                 ? DungeonSelectionError.MemberFatigueOrClearCondition

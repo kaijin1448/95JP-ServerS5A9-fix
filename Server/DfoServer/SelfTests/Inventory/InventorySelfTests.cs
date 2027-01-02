@@ -188,7 +188,7 @@ internal static class InventorySelfTests
             var quickMove = service.Move(quickCharacter, quickRequest);
             That(quickMove.Accepted && quickMove.Plan!.After.Find(quickRequest.Source) == quickGear with { Position = quickRequest.Source } &&
                 quickMove.Plan.After.Find(quickRequest.Destination) is null, "captured equipment move into empty quick slot preserves UID and complete core");
-            That(Convert.ToHexString(InventoryPackets.Move(quickRequest, quickMove)) == "0100030001000000001500", "quick slot count-zero request replies one equipment in original order");
+            That(Convert.ToHexString(InventoryPackets.Move(quickRequest, quickMove)) == "0100150001000000000300", "quick slot count-zero request replies real source to real target order");
             quickCharacter = quickCharacter with { Inventory = quickMove.Plan!.After };
             That(!service.Move(quickCharacter, quickRequest).Accepted, "replayed quick slot move cannot return equipment to page");
             That(!service.Sort(quickCharacter, ItemKind.Equipment, 0).Plan!.Changed, "equipment page sort leaves unlocked quick slot equipment in place");

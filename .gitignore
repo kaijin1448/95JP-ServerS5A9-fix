@@ -3,6 +3,7 @@
 **/[Oo]bj/
 /artifacts/
 /build/
+/Server/DfoServer/build/
 /dist/
 /publish/
 
